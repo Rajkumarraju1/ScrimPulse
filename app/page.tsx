@@ -1,3 +1,4 @@
+import Image from "next/image";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -266,10 +267,19 @@ export default function HomePage() {
 
       <footer className="border-t border-zinc-800/80 bg-[#09090b]">
         <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 px-4 py-6 text-xs text-zinc-500 sm:flex-row sm:px-6">
-          <p>
-            <span className="font-semibold text-zinc-300">Scrims</span> (
-            <span className="text-cyan-400">scrims.site</span>) — Mobile Esports
-            Tournament &amp; Scrims Manager
+          <p className="flex items-center gap-2">
+            <Image
+              src="/logo-mark.png"
+              alt="Scrims logo"
+              width={20}
+              height={20}
+              className="h-5 w-5 rounded object-cover"
+            />
+            <span>
+              <span className="font-semibold text-zinc-300">Scrims</span> (
+              <span className="text-cyan-400">scrims.site</span>) — Mobile
+              Esports Tournament &amp; Scrims Manager
+            </span>
           </p>
           <Link
             href="/create"

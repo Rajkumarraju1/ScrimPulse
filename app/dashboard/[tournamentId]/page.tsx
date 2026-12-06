@@ -34,7 +34,6 @@ import {
   Users,
   X,
   XCircle,
-  Zap,
 } from "lucide-react";
 import { Navbar } from "@/components/Navbar";
 import { supabase, type Team, type Tournament } from "@/lib/supabase";
@@ -1148,7 +1147,12 @@ function TournamentDashboardContent() {
                   <div className="flex items-start justify-between gap-6">
                     <div>
                       <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1">
-                        <Zap className="h-3.5 w-3.5 fill-emerald-400 text-emerald-400" />
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src="/logo-mark.png"
+                          alt="Scrims"
+                          className="h-5 w-5 rounded object-cover"
+                        />
                         <span className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-emerald-300">
                           Scrims
                         </span>

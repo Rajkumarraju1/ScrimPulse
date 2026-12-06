@@ -1,5 +1,6 @@
+import Image from "next/image";
 import Link from "next/link";
-import { Plus, Zap } from "lucide-react";
+import { Plus } from "lucide-react";
 
 interface NavbarProps {
   showCreateCta?: boolean;
@@ -13,9 +14,14 @@ export function Navbar({ showCreateCta = true }: NavbarProps) {
           href="/"
           className="group flex items-center gap-2.5 focus:outline-none"
         >
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-400/40 bg-gradient-to-br from-emerald-500/20 to-cyan-500/15 text-emerald-400 shadow-[0_0_22px_rgba(16,185,129,0.25)] transition-transform group-hover:scale-105">
-            <Zap className="h-4.5 w-4.5 fill-emerald-400/25 text-cyan-300" />
-          </span>
+          <Image
+            src="/logo-mark.png"
+            alt="Scrims logo"
+            width={38}
+            height={38}
+            priority
+            className="h-9.5 w-9.5 rounded-xl border border-emerald-400/35 object-cover shadow-[0_0_20px_rgba(16,185,129,0.22)] transition-transform group-hover:scale-105"
+          />
           <div className="flex flex-col">
             <span className="text-base font-extrabold tracking-tight text-white">
               Scrim

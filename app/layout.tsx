@@ -17,6 +17,29 @@ export const metadata: Metadata = {
   title: "Scrims - Run Scrims & Generate Points Tables",
   description:
     "Run custom esports scrims and instant points tables on scrims.site for Free Fire MAX, BGMI, and Valorant. Automate team registrations, lobby tracking, and PNG standings.",
+  openGraph: {
+    title: "Scrims - Run Scrims & Generate Points Tables",
+    description:
+      "Run custom esports scrims and instant points tables on scrims.site for Free Fire MAX, BGMI, and Valorant.",
+    url: "https://scrims.site",
+    siteName: "Scrims",
+    images: [
+      {
+        url: "/logo.jpg",
+        width: 1024,
+        height: 570,
+        alt: "Scrims — Esports Tournament & Scrims Manager",
+      },
+    ],
+    type: "website",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Scrims - Run Scrims & Generate Points Tables",
+    description:
+      "Run custom esports scrims and instant points tables on scrims.site.",
+    images: ["/logo.jpg"],
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
