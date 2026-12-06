@@ -1,0 +1,706 @@
+"use client";
+
+import { Suspense, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import {
+  AlertCircle,
+  CheckCircle2,
+  Gamepad2,
+  ImagePlus,
+  IndianRupee,
+  Loader2,
+  MessageCircle,
+  Plus,
+  Send,
+  Share2,
+  Skull,
+  Trash2,
+  Trophy,
+  Upload,
+  Users,
+} from "lucide-react";
+import { Navbar } from "@/components/Navbar";
+import { type PlayerEntry, supabase, type Tournament } from "@/lib/supabase";
+
+const RANKS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"] as const;
+
+function getModeRosterLimits(mode: string): {
+  min: number;
+  max: number;
+  initial: number;
+} {
+  const normalized = mode.trim().toLowerCase();
+  if (normalized === "solo") return { min: 1, max: 1, initial: 1 };
+  if (normalized === "duo") return { min: 2, max: 2, initial: 2 };
+  return { min: 1, max: 4, initial: 4 };
+}
+
+function createEmptyPlayers(count: number): PlayerEntry[] {
+  return Array.from({ length: count }, () => ({ ign: "", uid: "" }));
+}
+
+function RegistrationLoadingFallback() {
+  return (
+    <div className="mx-auto mt-8 flex min-h-[300px] max-w-3xl flex-col items-center justify-center gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/40 p-8">
+      <Loader2 className="h-7 w-7 animate-spin text-emerald-400" />
+      <p className="text-sm text-zinc-400">Loading tournament details…</p>
+    </div>
+  );
+}
+
+function PublicRegistrationContent() {
+  const params = useParams<{ id: string }>();
+  const tournamentId = params?.id;
+
+  const [tournament, setTournament] = useState<Tournament | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  // Registration form state
+  const [teamName, setTeamName] = useState("");
+  const [captainWhatsapp, setCaptainWhatsapp] = useState("");
+  const [players, setPlayers] = useState<PlayerEntry[]>(createEmptyPlayers(4));
+  const [screenshotFile, setScreenshotFile] = useState<File | null>(null);
+  const [screenshotPreview, setScreenshotPreview] = useState<string | null>(
+    null
+  );
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [submittedTeamName, setSubmittedTeamName] = useState<string | null>(
+    null
+  );
+
+  useEffect(() => {
+    if (!tournamentId) return;
+    let active = true;
+
+    async function loadTournament() {
+      const { data, error } = await supabase
+        .from("tournaments")
+        .select("*")
+        .eq("id", tournamentId)
+        .single();
+
+      if (!active) return;
+
+      if (error || !data) {
+        setLoadError(
+          error?.message ?? "This tournament could not be found."
+        );
+      } else {
+        const fetched = data as Tournament;
+        setTournament(fetched);
+        const limits = getModeRosterLimits(fetched.mode);
+        setPlayers(createEmptyPlayers(limits.initial));
+      }
+      setLoading(false);
+    }
+
+    loadTournament();
+    return () => {
+      active = false;
+    };
+  }, [tournamentId]);
+
+  useEffect(() => {
+    return () => {
+      if (screenshotPreview) {
+        URL.revokeObjectURL(screenshotPreview);
+      }
+    };
+  }, [screenshotPreview]);
+
+  const rosterLimits = useMemo(
+    () =>
+      tournament
+        ? getModeRosterLimits(tournament.mode)
+        : { min: 1, max: 4, initial: 4 },
+    [tournament]
+  );
+
+  function handlePlayerChange(
+    index: number,
+    field: keyof PlayerEntry,
+    value: string
+  ) {
+    setPlayers((prev) =>
+      prev.map((player, i) =>
+        i === index ? { ...player, [field]: value } : player
+      )
+    );
+  }
+
+  function handleAddPlayer() {
+    setPlayers((prev) => {
+      if (prev.length >= rosterLimits.max) return prev;
+      return [...prev, { ign: "", uid: "" }];
+    });
+  }
+
+  function handleRemovePlayer(index: number) {
+    setPlayers((prev) => {
+      if (prev.length <= rosterLimits.min) return prev;
+      return prev.filter((_, i) => i !== index);
+    });
+  }
+
+  function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    setSubmitError(null);
+    const file = e.target.files?.[0] ?? null;
+
+    if (screenshotPreview) {
+      URL.revokeObjectURL(screenshotPreview);
+      setScreenshotPreview(null);
+    }
+
+    if (!file) {
+      setScreenshotFile(null);
+      return;
+    }
+
+    if (!file.type.startsWith("image/")) {
+      setSubmitError("Please upload a valid image file (PNG, JPG, or WEBP).");
+      setScreenshotFile(null);
+      return;
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      setSubmitError("Screenshot must be 5 MB or smaller.");
+      setScreenshotFile(null);
+      return;
+    }
+
+    setScreenshotFile(file);
+    setScreenshotPreview(URL.createObjectURL(file));
+  }
+
+  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!tournament) return;
+
+    setSubmitError(null);
+
+    const trimmedTeamName = teamName.trim();
+    const trimmedWhatsapp = captainWhatsapp.trim();
+
+    if (!trimmedTeamName) {
+      setSubmitError("Please enter your team name.");
+      return;
+    }
+
+    if (!trimmedWhatsapp) {
+      setSubmitError("Please enter the captain's WhatsApp number.");
+      return;
+    }
+
+    const sanitizedPlayers = players
+      .map((p) => ({ ign: p.ign.trim(), uid: p.uid.trim() }))
+      .filter((p) => p.ign.length > 0 || p.uid.length > 0);
+
+    if (sanitizedPlayers.length < rosterLimits.min) {
+      setSubmitError(
+        `Please enter at least ${rosterLimits.min} player${
+          rosterLimits.min > 1 ? "s" : ""
+        } for ${tournament.mode} mode.`
+      );
+      return;
+    }
+
+    const incompletePlayer = sanitizedPlayers.find(
+      (p) => !p.ign || !p.uid
+    );
+    if (incompletePlayer) {
+      setSubmitError(
+        "Every entered player must include both an IGN and an In-Game UID."
+      );
+      return;
+    }
+
+    const requiresScreenshot = tournament.entry_fee > 0;
+    if (requiresScreenshot && !screenshotFile) {
+      setSubmitError(
+        `Payment screenshot is required for ₹${tournament.entry_fee} entry.`
+      );
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      let publicScreenshotUrl: string | null = null;
+
+      if (screenshotFile) {
+        const fileExt =
+          screenshotFile.name.split(".").pop()?.toLowerCase() || "png";
+        const uniqueId =
+          typeof crypto !== "undefined" && "randomUUID" in crypto
+            ? crypto.randomUUID()
+            : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const filePath = `${tournament.id}/${Date.now()}-${uniqueId}.${fileExt}`;
+
+        const { error: uploadError } = await supabase.storage
+          .from("screenshots")
+          .upload(filePath, screenshotFile, {
+            cacheControl: "3600",
+            upsert: false,
+          });
+
+        if (uploadError) {
+          setSubmitError(
+            `Failed to upload payment screenshot: ${uploadError.message}`
+          );
+          return;
+        }
+
+        const { data: urlData } = supabase.storage
+          .from("screenshots")
+          .getPublicUrl(filePath);
+
+        publicScreenshotUrl = urlData.publicUrl;
+      }
+
+      const { error: insertError } = await supabase.from("teams").insert({
+        tournament_id: tournament.id,
+        team_name: trimmedTeamName,
+        captain_whatsapp: trimmedWhatsapp,
+        players: sanitizedPlayers,
+        payment_screenshot_url: publicScreenshotUrl,
+        status: "pending",
+      });
+
+      if (insertError) {
+        setSubmitError(insertError.message);
+        return;
+      }
+
+      setSubmittedTeamName(trimmedTeamName);
+    } catch (err) {
+      setSubmitError(
+        err instanceof Error
+          ? err.message
+          : "Something went wrong while submitting registration."
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  function handleResetAnotherTeam() {
+    setSubmittedTeamName(null);
+    setTeamName("");
+    setCaptainWhatsapp("");
+    setPlayers(createEmptyPlayers(rosterLimits.initial));
+    setScreenshotFile(null);
+    if (screenshotPreview) {
+      URL.revokeObjectURL(screenshotPreview);
+      setScreenshotPreview(null);
+    }
+    setSubmitError(null);
+  }
+
+  const whatsappShareUrl = useMemo(() => {
+    if (!tournament) return "https://wa.me/";
+    const pageUrl =
+      typeof window !== "undefined"
+        ? `${window.location.origin}/t/${tournament.id}`
+        : "";
+    const shareText = `🔥 *${tournament.title}* (${tournament.game} • ${tournament.mode})\n💰 Entry: ${
+      tournament.entry_fee === 0 ? "Free" : `₹${tournament.entry_fee}`
+    }${tournament.prize_pool ? ` | 🏆 Prize: ${tournament.prize_pool}` : ""}\n\nRegister your squad on ScrimPulse:\n${pageUrl}`;
+    return `https://wa.me/?text=${encodeURIComponent(shareText)}`;
+  }, [tournament]);
+
+  if (loading) {
+    return <RegistrationLoadingFallback />;
+  }
+
+  if (loadError || !tournament) {
+    return (
+      <div className="mx-auto mt-8 max-w-2xl rounded-2xl border border-rose-500/30 bg-rose-500/10 p-6 text-sm text-rose-300">
+        <div className="flex items-start gap-3">
+          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
+          <div>
+            <h1 className="text-base font-bold text-white">
+              Tournament Unavailable
+            </h1>
+            <p className="mt-1 text-rose-200/80">
+              {loadError ?? "Tournament not found."}
+            </p>
+            <Link
+              href="/"
+              className="mt-4 inline-flex items-center rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-200 hover:text-white"
+            >
+              Back to ScrimPulse
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto w-full max-w-3xl space-y-6">
+      {/* Tournament Overview Card */}
+      <section className="rounded-2xl border border-zinc-800 bg-zinc-950/90 p-5 shadow-[0_0_45px_rgba(16,185,129,0.08)] sm:p-7">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-300">
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+            Open for Registration
+          </span>
+          <span className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-xs font-semibold text-cyan-300">
+            {tournament.game} • {tournament.mode}
+          </span>
+        </div>
+
+        <h1 className="mt-3 text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
+          {tournament.title}
+        </h1>
+
+        <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="rounded-xl border border-zinc-800/90 bg-zinc-900/60 p-3">
+            <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-zinc-500">
+              <Gamepad2 className="h-3.5 w-3.5 text-cyan-400" />
+              <span>Format</span>
+            </div>
+            <p className="mt-1 text-sm font-bold text-white">
+              {tournament.mode}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-zinc-800/90 bg-zinc-900/60 p-3">
+            <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-zinc-500">
+              <IndianRupee className="h-3.5 w-3.5 text-emerald-400" />
+              <span>Entry Fee</span>
+            </div>
+            <p className="mt-1 font-mono text-sm font-bold text-emerald-300">
+              {tournament.entry_fee === 0 ? "Free" : `₹${tournament.entry_fee}`}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-zinc-800/90 bg-zinc-900/60 p-3">
+            <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-zinc-500">
+              <Trophy className="h-3.5 w-3.5 text-amber-400" />
+              <span>Prize Pool</span>
+            </div>
+            <p className="mt-1 text-sm font-bold text-white">
+              {tournament.prize_pool || "Glory / Scrim"}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-zinc-800/90 bg-zinc-900/60 p-3">
+            <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-zinc-500">
+              <Skull className="h-3.5 w-3.5 text-cyan-400" />
+              <span>Kill Points</span>
+            </div>
+            <p className="mt-1 font-mono text-sm font-bold text-cyan-300">
+              {tournament.kill_point} pt / kill
+            </p>
+          </div>
+        </div>
+
+        {/* Placement Points Rules */}
+        <div className="mt-5 rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-zinc-300">
+              Placement Points Rules (Ranks 1–10)
+            </h2>
+            <span className="text-[11px] text-zinc-500">
+              + {tournament.kill_point} pt per finish
+            </span>
+          </div>
+          <div className="mt-3 grid grid-cols-5 gap-2 sm:grid-cols-10">
+            {RANKS.map((rank) => (
+              <div
+                key={rank}
+                className="flex flex-col items-center rounded-lg border border-zinc-800 bg-zinc-950/90 py-1.5"
+              >
+                <span className="text-[10px] font-semibold text-zinc-500">
+                  #{rank}
+                </span>
+                <span className="font-mono text-xs font-bold text-emerald-400">
+                  {tournament.placement_points?.[rank] ?? 0}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Confirmation Card or Registration Form */}
+      {submittedTeamName ? (
+        <section className="rounded-2xl border border-emerald-500/40 bg-emerald-500/[0.07] p-6 text-center shadow-[0_0_40px_rgba(16,185,129,0.12)] sm:p-8">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-emerald-500/40 bg-emerald-500/15 text-emerald-400">
+            <CheckCircle2 className="h-7 w-7" />
+          </div>
+
+          <h2 className="mt-4 text-2xl font-extrabold text-white">
+            Registration Submitted!
+          </h2>
+          <p className="mx-auto mt-2 max-w-md text-sm text-zinc-300">
+            <span className="font-bold text-emerald-300">
+              {submittedTeamName}
+            </span>{" "}
+            has been registered for{" "}
+            <span className="font-semibold text-white">{tournament.title}</span>
+            . Status is currently{" "}
+            <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-xs font-semibold text-amber-300">
+              pending
+            </span>{" "}
+            until the organizer approves your slot.
+          </p>
+
+          <div className="mt-6 flex flex-col items-center justify-center gap-3 sm:flex-row">
+            <a
+              href={whatsappShareUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-5 py-3 text-sm font-bold text-zinc-950 shadow-[0_0_24px_rgba(16,185,129,0.35)] transition-all hover:bg-emerald-400 sm:w-auto"
+            >
+              <Share2 className="h-4 w-4" />
+              <span>Share Tournament on WhatsApp</span>
+            </a>
+
+            <button
+              type="button"
+              onClick={handleResetAnotherTeam}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-zinc-700 bg-zinc-900 px-5 py-3 text-sm font-semibold text-zinc-200 transition-colors hover:border-zinc-600 hover:text-white sm:w-auto"
+            >
+              Register Another Team
+            </button>
+          </div>
+        </section>
+      ) : (
+        <form
+          onSubmit={handleSubmit}
+          className="rounded-2xl border border-zinc-800 bg-zinc-950/90 p-5 sm:p-7"
+        >
+          <div className="border-b border-zinc-800/80 pb-4">
+            <h2 className="text-xl font-bold text-white">Team Registration</h2>
+            <p className="mt-1 text-xs text-zinc-400 sm:text-sm">
+              No account needed. Enter your squad details below to request a
+              slot.
+            </p>
+          </div>
+
+          {submitError && (
+            <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3.5 text-sm text-rose-300">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{submitError}</span>
+            </div>
+          )}
+
+          <div className="mt-5 space-y-5">
+            {/* Team Name & Captain WhatsApp */}
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="team-name"
+                  className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400"
+                >
+                  <Users className="h-3.5 w-3.5 text-emerald-400" />
+                  <span>Team Name</span>
+                </label>
+                <input
+                  id="team-name"
+                  type="text"
+                  required
+                  value={teamName}
+                  onChange={(e) => setTeamName(e.target.value)}
+                  placeholder="e.g. Team Phoenix"
+                  className="w-full rounded-xl border border-zinc-800 bg-zinc-900/90 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="captain-whatsapp"
+                  className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400"
+                >
+                  <MessageCircle className="h-3.5 w-3.5 text-cyan-400" />
+                  <span>Captain WhatsApp Number</span>
+                </label>
+                <input
+                  id="captain-whatsapp"
+                  type="tel"
+                  required
+                  value={captainWhatsapp}
+                  onChange={(e) => setCaptainWhatsapp(e.target.value)}
+                  placeholder="e.g. +91 9876543210"
+                  className="w-full rounded-xl border border-zinc-800 bg-zinc-900/90 px-3.5 py-2.5 font-mono text-sm text-white placeholder-zinc-500 focus:border-cyan-500 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {/* Dynamic Player Roster */}
+            <div className="rounded-2xl border border-zinc-800/90 bg-zinc-900/40 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-white">
+                    Player Roster ({tournament.mode})
+                  </h3>
+                  <p className="text-xs text-zinc-400">
+                    {rosterLimits.max === 1
+                      ? "Enter the solo player's IGN and In-Game UID."
+                      : rosterLimits.max === 2
+                        ? "Enter both Duo players' IGNs and In-Game UIDs."
+                        : "Enter up to 4 Squad players (IGN + In-Game UID)."}
+                  </p>
+                </div>
+
+                {players.length < rosterLimits.max && (
+                  <button
+                    type="button"
+                    onClick={handleAddPlayer}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-300 transition-colors hover:bg-emerald-500/20"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Add Player</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="mt-4 space-y-3">
+                {players.map((player, idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-xl border border-zinc-800 bg-zinc-950/80 p-3"
+                  >
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+                        Player {idx + 1}
+                        {idx === 0 ? " (Captain)" : ""}
+                      </span>
+                      {players.length > rosterLimits.min && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemovePlayer(idx)}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-zinc-500 transition-colors hover:text-rose-400"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>Remove</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid gap-2.5 sm:grid-cols-2">
+                      <input
+                        type="text"
+                        required={idx < rosterLimits.min}
+                        value={player.ign}
+                        onChange={(e) =>
+                          handlePlayerChange(idx, "ign", e.target.value)
+                        }
+                        placeholder={`Player ${idx + 1} IGN`}
+                        aria-label={`Player ${idx + 1} IGN`}
+                        className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm text-white placeholder-zinc-500 focus:border-emerald-500 focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        required={idx < rosterLimits.min}
+                        value={player.uid}
+                        onChange={(e) =>
+                          handlePlayerChange(idx, "uid", e.target.value)
+                        }
+                        placeholder={`Player ${idx + 1} UID`}
+                        aria-label={`Player ${idx + 1} UID`}
+                        className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 font-mono text-sm text-white placeholder-zinc-500 focus:border-cyan-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Payment Screenshot Upload */}
+            <div className="rounded-2xl border border-zinc-800/90 bg-zinc-900/40 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ImagePlus className="h-4 w-4 text-emerald-400" />
+                  <h3 className="text-sm font-bold text-white">
+                    Payment Screenshot
+                  </h3>
+                </div>
+                {tournament.entry_fee > 0 ? (
+                  <span className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
+                    Required • ₹{tournament.entry_fee}
+                  </span>
+                ) : (
+                  <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
+                    Optional (Free Lobby)
+                  </span>
+                )}
+              </div>
+
+              <label className="mt-3 flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-zinc-700 bg-zinc-950/70 px-4 py-5 text-center transition-colors hover:border-emerald-500/60">
+                <Upload className="h-6 w-6 text-zinc-400" />
+                <span className="mt-2 text-sm font-semibold text-zinc-200">
+                  {screenshotFile
+                    ? screenshotFile.name
+                    : "Tap to upload UPI / payment screenshot"}
+                </span>
+                <span className="mt-1 text-xs text-zinc-500">
+                  PNG, JPG, or WEBP up to 5 MB
+                </span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  required={tournament.entry_fee > 0}
+                  onChange={handleFileChange}
+                  className="sr-only"
+                />
+              </label>
+
+              {screenshotPreview && (
+                <div className="mt-3 overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950 p-2">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={screenshotPreview}
+                    alt="Selected payment screenshot preview"
+                    className="mx-auto max-h-56 rounded-lg object-contain"
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={submitting}
+            className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-6 py-3.5 text-sm font-bold text-zinc-950 shadow-[0_0_24px_rgba(16,185,129,0.35)] transition-all hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {submitting ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>Submitting Registration…</span>
+              </>
+            ) : (
+              <>
+                <Send className="h-4 w-4" />
+                <span>Submit Team Registration</span>
+              </>
+            )}
+          </button>
+        </form>
+      )}
+    </div>
+  );
+}
+
+export default function PublicTournamentRegistrationPage() {
+  return (
+    <div className="relative flex min-h-screen flex-col bg-[#09090b] text-zinc-100">
+      <Navbar />
+
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-x-0 top-16 -z-0 h-80 bg-[radial-gradient(ellipse_at_top,rgba(16,185,129,0.14),rgba(6,182,212,0.05)_50%,transparent_75%)]"
+      />
+
+      <main className="relative z-10 flex-1 px-4 py-8 sm:px-6 sm:py-10">
+        <Suspense fallback={<RegistrationLoadingFallback />}>
+          <PublicRegistrationContent />
+        </Suspense>
+      </main>
+    </div>
+  );
+}
