@@ -433,7 +433,7 @@ function TournamentDashboardContent() {
 
       const slug =
         tournament.title.toLowerCase().replace(/[^a-z0-9]+/g, "-") ||
-        "scrimpulse";
+        "scrims";
       const link = document.createElement("a");
       link.download = `${slug}-points-table.png`;
       link.href = dataUrl;
@@ -466,7 +466,7 @@ function TournamentDashboardContent() {
     const lines = approvedTeams.map(
       (team, index) => `Slot ${index + 1}: ${team.team_name}`
     );
-    const formatted = `*SCRIMPULSE - ${tournament.title} Confirmed Slots*\n${lines.join(
+    const formatted = `*SCRIMS - ${tournament.title} Confirmed Slots*\n${lines.join(
       "\n"
     )}`;
 
@@ -1150,7 +1150,7 @@ function TournamentDashboardContent() {
                       <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1">
                         <Zap className="h-3.5 w-3.5 fill-emerald-400 text-emerald-400" />
                         <span className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-emerald-300">
-                          ScrimPulse
+                          Scrims
                         </span>
                       </div>
 
@@ -1272,7 +1272,7 @@ function TournamentDashboardContent() {
                 {!tournament.is_pro && (
                   <div className="flex items-center justify-between border-t border-zinc-800/90 bg-zinc-950 px-8 py-3.5">
                     <span className="text-xs font-semibold tracking-wide text-zinc-400">
-                      Powered by ScrimPulse • Free Scrims Manager
+                      Powered by Scrims • scrims.site
                     </span>
                     <span className="font-mono text-[11px] font-bold uppercase tracking-widest text-emerald-400">
                       #GGWP

@@ -311,7 +311,7 @@ export default function CreateTournamentPage() {
                   autoComplete="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="organizer@scrimpulse.gg"
+                  placeholder="organizer@scrims.site"
                   className="w-full rounded-xl border border-zinc-800 bg-zinc-900/90 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 transition-colors focus:border-emerald-500 focus:outline-none"
                 />
               </div>

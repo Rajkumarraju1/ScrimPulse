@@ -300,13 +300,9 @@ function PublicRegistrationContent() {
 
   const whatsappShareUrl = useMemo(() => {
     if (!tournament) return "https://wa.me/";
-    const pageUrl =
-      typeof window !== "undefined"
-        ? `${window.location.origin}/t/${tournament.id}`
-        : "";
-    const shareText = `🔥 *${tournament.title}* (${tournament.game} • ${tournament.mode})\n💰 Entry: ${
+    const shareText = `🔥 *SCRIMS - ${tournament.title} Registration is Open!*\n🎮 ${tournament.game} • ${tournament.mode}\n💰 Entry: ${
       tournament.entry_fee === 0 ? "Free" : `₹${tournament.entry_fee}`
-    }${tournament.prize_pool ? ` | 🏆 Prize: ${tournament.prize_pool}` : ""}\n\nRegister your squad on ScrimPulse:\n${pageUrl}`;
+    }${tournament.prize_pool ? ` | 🏆 Prize: ${tournament.prize_pool}` : ""}\n\nRegister your squad on scrims.site:\nhttps://scrims.site/t/${tournament.id}`;
     return `https://wa.me/?text=${encodeURIComponent(shareText)}`;
   }, [tournament]);
 
@@ -330,7 +326,7 @@ function PublicRegistrationContent() {
               href="/"
               className="mt-4 inline-flex items-center rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-200 hover:text-white"
             >
-              Back to ScrimPulse
+              Back to Scrims
             </Link>
           </div>
         </div>

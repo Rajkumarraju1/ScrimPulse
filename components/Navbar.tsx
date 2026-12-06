@@ -13,15 +13,18 @@ export function Navbar({ showCreateCta = true }: NavbarProps) {
           href="/"
           className="group flex items-center gap-2.5 focus:outline-none"
         >
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-400 shadow-[0_0_20px_rgba(16,185,129,0.2)] transition-transform group-hover:scale-105">
-            <Zap className="h-4.5 w-4.5 fill-emerald-400/20" />
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-400/40 bg-gradient-to-br from-emerald-500/20 to-cyan-500/15 text-emerald-400 shadow-[0_0_22px_rgba(16,185,129,0.25)] transition-transform group-hover:scale-105">
+            <Zap className="h-4.5 w-4.5 fill-emerald-400/25 text-cyan-300" />
           </span>
           <div className="flex flex-col">
-            <span className="text-base font-bold tracking-tight text-white">
-              Scrim<span className="text-emerald-400">Pulse</span>
+            <span className="text-base font-extrabold tracking-tight text-white">
+              Scrim
+              <span className="bg-gradient-to-r from-emerald-400 to-cyan-400 bg-clip-text text-transparent">
+                s
+              </span>
             </span>
-            <span className="text-[10px] font-medium uppercase tracking-widest text-zinc-500">
-              Esports Ops
+            <span className="text-[10px] font-semibold uppercase tracking-widest text-cyan-400/80">
+              scrims.site
             </span>
           </div>
         </Link>

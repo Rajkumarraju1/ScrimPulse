@@ -39,7 +39,7 @@ const FEATURES = [
     icon: ImageDown,
     title: "Instant Points Tables",
     description:
-      "Enter match placements and finishes—ScrimPulse computes totals automatically and prepares broadcast-ready PNG standings.",
+      "Enter match placements and finishes—Scrims computes totals automatically and prepares broadcast-ready PNG standings.",
     accent: "text-emerald-400 border-emerald-500/30 bg-emerald-500/10",
   },
 ];
@@ -267,8 +267,9 @@ export default function HomePage() {
       <footer className="border-t border-zinc-800/80 bg-[#09090b]">
         <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 px-4 py-6 text-xs text-zinc-500 sm:flex-row sm:px-6">
           <p>
-            <span className="font-semibold text-zinc-300">ScrimPulse</span> —
-            Mobile Esports Tournament &amp; Scrims Manager
+            <span className="font-semibold text-zinc-300">Scrims</span> (
+            <span className="text-cyan-400">scrims.site</span>) — Mobile Esports
+            Tournament &amp; Scrims Manager
           </p>
           <Link
             href="/create"

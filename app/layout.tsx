@@ -13,9 +13,10 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "ScrimPulse — Run Custom Scrims & Instant Points Tables in 60 Seconds",
+  metadataBase: new URL("https://scrims.site"),
+  title: "Scrims - Run Scrims & Generate Points Tables",
   description:
-    "Mobile esports tournament & scrims manager for Free Fire MAX, BGMI, and Valorant. Automate team registrations, lobby tracking, and instant points tables.",
+    "Run custom esports scrims and instant points tables on scrims.site for Free Fire MAX, BGMI, and Valorant. Automate team registrations, lobby tracking, and PNG standings.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
