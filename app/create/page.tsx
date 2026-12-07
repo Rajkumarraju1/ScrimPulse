@@ -74,10 +74,17 @@ export default function CreateTournamentPage() {
 
   // Organizer existing tournaments state
   const [myTournaments, setMyTournaments] = useState<Tournament[]>([]);
+  const [completedMap, setCompletedMap] = useState<Record<string, boolean>>({});
   const [loadingTournaments, setLoadingTournaments] = useState(false);
   const [copiedTournamentId, setCopiedTournamentId] = useState<string | null>(
     null
   );
+  const [deletingTournamentId, setDeletingTournamentId] = useState<
+    string | null
+  >(null);
+  const [tournamentActionError, setTournamentActionError] = useState<
+    string | null
+  >(null);
 
   useEffect(() => {
     let active = true;
@@ -125,6 +132,7 @@ export default function CreateTournamentPage() {
 
     async function fetchOrganizerTournaments() {
       setLoadingTournaments(true);
+      setTournamentActionError(null);
       const { data, error } = await supabase
         .from("tournaments")
         .select("*")
@@ -134,7 +142,31 @@ export default function CreateTournamentPage() {
       if (!active) return;
 
       if (!error && data) {
-        setMyTournaments(data as Tournament[]);
+        const fetchedTournaments = data as Tournament[];
+        const nextCompleted: Record<string, boolean> = {};
+
+        if (fetchedTournaments.length > 0) {
+          const tournamentIds = fetchedTournaments.map((t) => t.id);
+          const { data: teamRows } = await supabase
+            .from("teams")
+            .select("tournament_id, placement, kills")
+            .in("tournament_id", tournamentIds);
+
+          if (!active) return;
+
+          for (const row of (teamRows ?? []) as {
+            tournament_id: string;
+            placement: number | null;
+            kills: number | null;
+          }[]) {
+            if (row.placement !== null || (row.kills ?? 0) > 0) {
+              nextCompleted[row.tournament_id] = true;
+            }
+          }
+        }
+
+        setMyTournaments(fetchedTournaments);
+        setCompletedMap(nextCompleted);
       }
       setLoadingTournaments(false);
     }
@@ -195,11 +227,13 @@ export default function CreateTournamentPage() {
     await supabase.auth.signOut();
     setUser(null);
     setMyTournaments([]);
+    setCompletedMap({});
+    setTournamentActionError(null);
     setAuthMessage(null);
     setAuthError(null);
   }
 
-  async function handleCopyRegistrationLink(tournamentId: string) {
+  async function handleCopyTournamentLink(tournamentId: string) {
     const url = `https://scrims.site/t/${tournamentId}`;
     try {
       await navigator.clipboard.writeText(url);
@@ -208,7 +242,41 @@ export default function CreateTournamentPage() {
         setCopiedTournamentId((prev) => (prev === tournamentId ? null : prev));
       }, 2000);
     } catch {
-      setFormError("Could not copy registration link to clipboard.");
+      setTournamentActionError("Could not copy link to clipboard.");
+    }
+  }
+
+  async function handleDeleteTournament(tournament: Tournament) {
+    const confirmed = window.confirm(
+      `Delete "${tournament.title}"? This will permanently remove the tournament and all registered teams.`
+    );
+    if (!confirmed) return;
+
+    setTournamentActionError(null);
+    setDeletingTournamentId(tournament.id);
+    try {
+      const { error } = await supabase
+        .from("tournaments")
+        .delete()
+        .eq("id", tournament.id);
+
+      if (error) {
+        setTournamentActionError(error.message);
+        return;
+      }
+
+      setMyTournaments((prev) => prev.filter((item) => item.id !== tournament.id));
+      setCompletedMap((prev) => {
+        const next = { ...prev };
+        delete next[tournament.id];
+        return next;
+      });
+    } catch (err) {
+      setTournamentActionError(
+        err instanceof Error ? err.message : "Failed to delete tournament."
+      );
+    } finally {
+      setDeletingTournamentId(null);
     }
   }
 
@@ -574,6 +642,13 @@ export default function CreateTournamentPage() {
                 </span>
               </div>
 
+              {tournamentActionError && (
+                <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-300">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{tournamentActionError}</span>
+                </div>
+              )}
+
               {loadingTournaments ? (
                 <div className="mt-4 flex items-center justify-center gap-2 py-6 text-xs text-zinc-400">
                   <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
@@ -588,6 +663,8 @@ export default function CreateTournamentPage() {
                 <div className="mt-4 space-y-3">
                   {myTournaments.map((t) => {
                     const isCopied = copiedTournamentId === t.id;
+                    const isCompleted = Boolean(completedMap[t.id]);
+                    const isDeleting = deletingTournamentId === t.id;
                     return (
                       <div
                         key={t.id}
@@ -601,6 +678,15 @@ export default function CreateTournamentPage() {
                             <span className="rounded-md border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 text-[11px] font-semibold text-cyan-300">
                               {t.game} • {t.mode}
                             </span>
+                            {isCompleted ? (
+                              <span className="rounded-md border border-cyan-500/30 bg-zinc-900 px-2 py-0.5 text-[11px] font-semibold text-cyan-300">
+                                Completed
+                              </span>
+                            ) : (
+                              <span className="rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
+                                Open
+                              </span>
+                            )}
                           </div>
 
                           <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-zinc-400">
@@ -621,34 +707,55 @@ export default function CreateTournamentPage() {
                           </div>
                         </div>
 
-                        <div className="flex flex-col gap-2 sm:flex-row sm:shrink-0">
+                        <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
                           <button
                             type="button"
-                            onClick={() => handleCopyRegistrationLink(t.id)}
-                            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-700/80 bg-zinc-900 px-3 py-2 text-xs font-semibold text-zinc-200 transition-colors hover:border-cyan-500/50 hover:text-cyan-300"
+                            onClick={() => handleCopyTournamentLink(t.id)}
+                            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-zinc-700/80 bg-zinc-900 px-3 py-2 text-xs font-semibold text-zinc-200 transition-colors hover:border-cyan-500/50 hover:text-cyan-300 sm:flex-initial"
                           >
                             {isCopied ? (
                               <>
                                 <Check className="h-3.5 w-3.5 text-emerald-400" />
                                 <span className="text-emerald-300">
-                                  Copied!
+                                  {isCompleted
+                                    ? "Results Link Copied!"
+                                    : "Copied!"}
                                 </span>
                               </>
                             ) : (
                               <>
                                 <Link2 className="h-3.5 w-3.5" />
-                                <span>Copy Registration Link</span>
+                                <span>
+                                  {isCompleted
+                                    ? "Copy Results Link"
+                                    : "Copy Registration Link"}
+                                </span>
                               </>
                             )}
                           </button>
 
                           <Link
                             href={`/dashboard/${t.id}`}
-                            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-bold text-zinc-950 transition-all hover:bg-emerald-400"
+                            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-bold text-zinc-950 transition-all hover:bg-emerald-400 sm:flex-initial"
                           >
                             <span>Open Dashboard</span>
                             <ExternalLink className="h-3.5 w-3.5" />
                           </Link>
+
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteTournament(t)}
+                            disabled={isDeleting}
+                            aria-label={`Delete ${t.title}`}
+                            title="Delete tournament"
+                            className="inline-flex items-center justify-center rounded-xl border border-rose-500/35 bg-rose-500/10 p-2 text-rose-300 transition-colors hover:border-rose-500/60 hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            {isDeleting ? (
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                              <Trash2 className="h-4 w-4" />
+                            )}
+                          </button>
                         </div>
                       </div>
                     );
