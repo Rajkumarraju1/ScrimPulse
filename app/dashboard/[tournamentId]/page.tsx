@@ -421,13 +421,28 @@ function TournamentDashboardContent() {
   async function handleDownloadPointsTable() {
     if (!pointsTableRef.current || !tournament) return;
 
+    const node = pointsTableRef.current;
+    const scrollParent = node.parentElement;
+    const previousScrollLeft = scrollParent ? scrollParent.scrollLeft : 0;
+
     setExportingPng(true);
     setResultsError(null);
+
+    if (scrollParent) {
+      scrollParent.scrollLeft = 0;
+    }
+
     try {
-      const dataUrl = await toPng(pointsTableRef.current, {
+      const dataUrl = await toPng(node, {
         cacheBust: true,
         pixelRatio: 2,
         backgroundColor: "#09090b",
+        width: node.scrollWidth,
+        height: node.scrollHeight,
+        style: {
+          transform: "none",
+          margin: "0",
+        },
       });
 
       const slug =
@@ -444,6 +459,9 @@ function TournamentDashboardContent() {
           : "Failed to export PNG."
       );
     } finally {
+      if (scrollParent) {
+        scrollParent.scrollLeft = previousScrollLeft;
+      }
       setExportingPng(false);
     }
   }
@@ -1137,7 +1155,8 @@ function TournamentDashboardContent() {
               <div
                 id="points-table-export"
                 ref={pointsTableRef}
-                className="mx-auto w-[800px] min-w-[800px] overflow-hidden rounded-2xl border border-zinc-800 bg-[#09090b] text-zinc-100 shadow-2xl"
+                style={{ width: "800px", minWidth: "800px" }}
+                className="mx-0 w-[800px] min-w-[800px] overflow-hidden rounded-2xl border border-zinc-800 bg-[#09090b] text-zinc-100 shadow-2xl"
               >
                 {/* Neon Top Bar */}
                 <div className="h-2 w-full bg-gradient-to-r from-emerald-500 via-cyan-400 to-emerald-500" />
