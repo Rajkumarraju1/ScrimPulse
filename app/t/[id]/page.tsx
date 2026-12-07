@@ -7,6 +7,7 @@ import {
   AlertCircle,
   Check,
   CheckCircle2,
+  Clock,
   Copy,
   Gamepad2,
   ImagePlus,
@@ -18,6 +19,7 @@ import {
   Share2,
   Skull,
   Smartphone,
+  Table2,
   Trash2,
   Trophy,
   Upload,
@@ -26,6 +28,19 @@ import {
 } from "lucide-react";
 import { Navbar } from "@/components/Navbar";
 import { type PlayerEntry, supabase, type Tournament } from "@/lib/supabase";
+
+type PublicTab = "register" | "teams" | "results";
+
+interface PublicTeam {
+  id: string;
+  tournament_id: string;
+  team_name: string;
+  players: { ign?: string }[];
+  status: "pending" | "approved" | "rejected";
+  placement: number | null;
+  kills: number;
+  created_at: string;
+}
 
 const RANKS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"] as const;
 
@@ -58,6 +73,8 @@ function PublicRegistrationContent() {
   const tournamentId = params?.id;
 
   const [tournament, setTournament] = useState<Tournament | null>(null);
+  const [teams, setTeams] = useState<PublicTeam[]>([]);
+  const [activeTab, setActiveTab] = useState<PublicTab>("register");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -81,11 +98,16 @@ function PublicRegistrationContent() {
     let active = true;
 
     async function loadTournament() {
-      const { data, error } = await supabase
-        .from("tournaments")
-        .select("*")
-        .eq("id", tournamentId)
-        .single();
+      const [{ data, error }, { data: teamsData }] = await Promise.all([
+        supabase.from("tournaments").select("*").eq("id", tournamentId).single(),
+        supabase
+          .from("teams")
+          .select(
+            "id, tournament_id, team_name, players, status, placement, kills, created_at"
+          )
+          .eq("tournament_id", tournamentId)
+          .order("created_at", { ascending: true }),
+      ]);
 
       if (!active) return;
 
@@ -95,7 +117,15 @@ function PublicRegistrationContent() {
         );
       } else {
         const fetched = data as Tournament;
+        const fetchedTeams = (teamsData ?? []) as PublicTeam[];
+        const hasSavedResults = fetchedTeams.some(
+          (t) =>
+            t.status === "approved" &&
+            (t.placement !== null || (t.kills ?? 0) > 0)
+        );
         setTournament(fetched);
+        setTeams(fetchedTeams);
+        setActiveTab(hasSavedResults ? "results" : "register");
         const limits = getModeRosterLimits(fetched.mode);
         setPlayers(createEmptyPlayers(limits.initial));
       }
@@ -115,6 +145,55 @@ function PublicRegistrationContent() {
       }
     };
   }, [screenshotPreview]);
+
+  const approvedTeams = useMemo(
+    () => teams.filter((team) => team.status === "approved"),
+    [teams]
+  );
+
+  const pendingTeams = useMemo(
+    () => teams.filter((team) => team.status === "pending"),
+    [teams]
+  );
+
+  const hasSavedResults = useMemo(
+    () =>
+      approvedTeams.some(
+        (team) => team.placement !== null || (team.kills ?? 0) > 0
+      ),
+    [approvedTeams]
+  );
+
+  const standings = useMemo(() => {
+    if (!tournament) return [];
+
+    const rows = approvedTeams.map((team) => {
+      const kills = Math.max(0, team.kills ?? 0);
+      const placePts =
+        team.placement !== null
+          ? Number(tournament.placement_points?.[String(team.placement)] ?? 0)
+          : 0;
+      const killPts = kills * tournament.kill_point;
+      const totalPts = placePts + killPts;
+
+      return {
+        team,
+        kills,
+        placePts,
+        killPts,
+        totalPts,
+      };
+    });
+
+    rows.sort((a, b) => {
+      if (b.totalPts !== a.totalPts) return b.totalPts - a.totalPts;
+      if (b.placePts !== a.placePts) return b.placePts - a.placePts;
+      if (b.kills !== a.kills) return b.kills - a.kills;
+      return a.team.team_name.localeCompare(b.team.team_name);
+    });
+
+    return rows;
+  }, [approvedTeams, tournament]);
 
   const rosterLimits = useMemo(
     () =>
@@ -278,6 +357,19 @@ function PublicRegistrationContent() {
         return;
       }
 
+      setTeams((prev) => [
+        ...prev,
+        {
+          id: `local-${Date.now()}`,
+          tournament_id: tournament.id,
+          team_name: trimmedTeamName,
+          players: sanitizedPlayers.map(({ ign }) => ({ ign })),
+          status: "pending",
+          placement: null,
+          kills: 0,
+          created_at: new Date().toISOString(),
+        },
+      ]);
       setSubmittedTeamName(trimmedTeamName);
     } catch (err) {
       setSubmitError(
@@ -321,6 +413,22 @@ function PublicRegistrationContent() {
     }${tournament.prize_pool ? ` | 🏆 Prize: ${tournament.prize_pool}` : ""}\n\nRegister your squad on scrims.site:\nhttps://scrims.site/t/${tournament.id}`;
     return `https://wa.me/?text=${encodeURIComponent(shareText)}`;
   }, [tournament]);
+
+  const whatsappResultsShareUrl = useMemo(() => {
+    if (!tournament) return "https://wa.me/";
+    const topLines = standings
+      .slice(0, 5)
+      .map(
+        (row, idx) =>
+          `#${idx + 1} ${row.team.team_name} — ${row.totalPts} pts (${row.kills} kills)`
+      )
+      .join("\n");
+    const summaryBlock = topLines
+      ? `\n\n${topLines}`
+      : "\n\nLive standings updated on scrims.site!";
+    const shareText = `🏆 *SCRIMS - ${tournament.title} Points Table* (${tournament.game} • ${tournament.mode})${summaryBlock}\n\nView full standings:\nhttps://scrims.site/t/${tournament.id}`;
+    return `https://wa.me/?text=${encodeURIComponent(shareText)}`;
+  }, [standings, tournament]);
 
   if (loading) {
     return <RegistrationLoadingFallback />;
@@ -438,8 +546,62 @@ function PublicRegistrationContent() {
         </div>
       </section>
 
-      {/* Confirmation Card or Registration Form */}
-      {submittedTeamName ? (
+      {/* Mobile-Friendly Public Tabs */}
+      <div
+        role="tablist"
+        aria-label="Tournament views"
+        className="grid grid-cols-1 gap-1.5 rounded-2xl border border-zinc-800 bg-zinc-950/90 p-1.5 sm:grid-cols-3"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "register"}
+          onClick={() => setActiveTab("register")}
+          className={`inline-flex items-center justify-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-bold transition-all sm:text-sm ${
+            activeTab === "register"
+              ? "bg-emerald-500 text-zinc-950 shadow-[0_0_20px_rgba(16,185,129,0.28)]"
+              : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
+          }`}
+        >
+          <Send className="h-3.5 w-3.5" />
+          <span>Register Squad</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "teams"}
+          onClick={() => setActiveTab("teams")}
+          className={`inline-flex items-center justify-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-bold transition-all sm:text-sm ${
+            activeTab === "teams"
+              ? "bg-cyan-400 text-zinc-950 shadow-[0_0_20px_rgba(34,211,238,0.28)]"
+              : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
+          }`}
+        >
+          <Users className="h-3.5 w-3.5" />
+          <span>Confirmed Teams ({approvedTeams.length})</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "results"}
+          onClick={() => setActiveTab("results")}
+          className={`inline-flex items-center justify-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-bold transition-all sm:text-sm ${
+            activeTab === "results"
+              ? "bg-amber-400 text-zinc-950 shadow-[0_0_20px_rgba(251,191,36,0.28)]"
+              : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
+          }`}
+        >
+          <Table2 className="h-3.5 w-3.5" />
+          <span>Points Table &amp; Results</span>
+        </button>
+      </div>
+
+      {activeTab === "register" && (
+        <>
+          {/* Confirmation Card or Registration Form */}
+          {submittedTeamName ? (
         <section className="rounded-2xl border border-emerald-500/40 bg-emerald-500/[0.07] p-6 text-center shadow-[0_0_40px_rgba(16,185,129,0.12)] sm:p-8">
           <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-emerald-500/40 bg-emerald-500/15 text-emerald-400">
             <CheckCircle2 className="h-7 w-7" />
@@ -779,6 +941,218 @@ function PublicRegistrationContent() {
             )}
           </button>
         </form>
+      )}
+        </>
+      )}
+
+      {activeTab === "teams" && (
+        <section className="space-y-6 rounded-2xl border border-zinc-800 bg-zinc-950/90 p-5 sm:p-7">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800/80 pb-4">
+            <div>
+              <h2 className="text-xl font-bold text-white">
+                Confirmed Teams ({approvedTeams.length})
+              </h2>
+              <p className="mt-1 text-xs text-zinc-400 sm:text-sm">
+                Verified lobby slots and registered player IGNs.
+              </p>
+            </div>
+            <span className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 font-mono text-xs font-semibold text-emerald-300">
+              {approvedTeams.length} Confirmed
+            </span>
+          </div>
+
+          {approvedTeams.length === 0 ? (
+            <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/30 px-6 py-12 text-center">
+              <Users className="h-8 w-8 text-zinc-600" />
+              <p className="mt-3 text-sm font-semibold text-zinc-300">
+                No confirmed teams yet
+              </p>
+              <p className="mt-1 max-w-sm text-xs text-zinc-500">
+                Teams appear here as soon as the organizer approves their
+                registration.
+              </p>
+            </div>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2">
+              {approvedTeams.map((team, idx) => (
+                <article
+                  key={team.id}
+                  className="rounded-2xl border border-zinc-800/90 bg-zinc-900/50 p-4"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-cyan-400">
+                        Slot #{idx + 1}
+                      </span>
+                      <h3 className="mt-0.5 truncate text-base font-bold text-white">
+                        {team.team_name}
+                      </h3>
+                    </div>
+                    <span className="shrink-0 rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                      Approved
+                    </span>
+                  </div>
+
+                  {Array.isArray(team.players) && team.players.length > 0 && (
+                    <div className="mt-3 flex flex-wrap gap-1.5">
+                      {team.players.map((player, pIdx) => (
+                        <span
+                          key={`${team.id}-ign-${pIdx}`}
+                          className="rounded-lg border border-zinc-800 bg-zinc-950/90 px-2.5 py-1 text-xs font-medium text-zinc-200"
+                        >
+                          {player.ign || `Player ${pIdx + 1}`}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </article>
+              ))}
+            </div>
+          )}
+
+          {pendingTeams.length > 0 && (
+            <div className="border-t border-zinc-800/80 pt-5">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-zinc-400">
+                <Clock className="h-3.5 w-3.5 text-amber-400" />
+                <span>Awaiting Organizer Approval ({pendingTeams.length})</span>
+              </div>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {pendingTeams.map((team) => (
+                  <div
+                    key={team.id}
+                    className="inline-flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900/40 px-3 py-1.5 text-xs"
+                  >
+                    <span className="font-semibold text-zinc-300">
+                      {team.team_name}
+                    </span>
+                    <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-300">
+                      Pending
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {activeTab === "results" && (
+        <section className="space-y-5 rounded-2xl border border-zinc-800 bg-zinc-950/90 p-5 sm:p-7">
+          <div className="flex flex-col gap-3 border-b border-zinc-800/80 pb-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="text-xl font-bold text-white">
+                Points Table &amp; Standings
+              </h2>
+              <p className="mt-1 text-xs text-zinc-400 sm:text-sm">
+                Official match rankings calculated from placement and{" "}
+                {tournament.kill_point} pt/kill scoring.
+              </p>
+            </div>
+
+            <a
+              href={whatsappResultsShareUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-xs font-bold text-zinc-950 shadow-[0_0_20px_rgba(16,185,129,0.28)] transition-all hover:bg-emerald-400 sm:text-sm"
+            >
+              <Share2 className="h-4 w-4" />
+              <span>Share Results on WhatsApp</span>
+            </a>
+          </div>
+
+          {!hasSavedResults && standings.length > 0 && (
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+              Match scores have not been published yet. Confirmed teams are
+              listed below and will rank automatically once results are saved.
+            </div>
+          )}
+
+          {standings.length === 0 ? (
+            <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/30 px-6 py-12 text-center">
+              <Trophy className="h-8 w-8 text-zinc-600" />
+              <p className="mt-3 text-sm font-semibold text-zinc-300">
+                No standings available yet
+              </p>
+              <p className="mt-1 max-w-sm text-xs text-zinc-500">
+                Standings appear here once squads are confirmed and match scores
+                are posted.
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto rounded-2xl border border-zinc-800 bg-[#09090b]">
+              <table className="w-full min-w-[460px] border-collapse text-left">
+                <thead>
+                  <tr className="border-b border-zinc-800 text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                    <th className="w-16 py-3 pl-4">#</th>
+                    <th className="py-3">Team Name</th>
+                    <th className="w-20 py-3 text-right">Kills</th>
+                    <th className="w-24 py-3 text-right">Place Pts</th>
+                    <th className="w-28 py-3 pr-4 text-right text-emerald-400">
+                      Total Pts
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-800/70">
+                  {standings.map((row, index) => {
+                    const rank = index + 1;
+                    const rowHighlight =
+                      rank === 1
+                        ? "bg-gradient-to-r from-amber-500/20 via-amber-500/10 to-transparent border-l-4 border-l-amber-400"
+                        : rank === 2
+                          ? "bg-gradient-to-r from-zinc-300/15 via-zinc-300/5 to-transparent border-l-4 border-l-zinc-300"
+                          : rank === 3
+                            ? "bg-gradient-to-r from-orange-500/18 via-orange-500/5 to-transparent border-l-4 border-l-orange-400"
+                            : index % 2 === 0
+                              ? "bg-zinc-950"
+                              : "bg-zinc-900/40";
+
+                    const rankBadgeClass =
+                      rank === 1
+                        ? "bg-amber-400 text-zinc-950"
+                        : rank === 2
+                          ? "bg-zinc-200 text-zinc-950"
+                          : rank === 3
+                            ? "bg-orange-400 text-zinc-950"
+                            : "bg-zinc-800 text-zinc-300";
+
+                    return (
+                      <tr key={row.team.id} className={rowHighlight}>
+                        <td className="py-3 pl-4">
+                          <span
+                            className={`inline-flex h-7 w-7 items-center justify-center rounded-lg font-mono text-xs font-black ${rankBadgeClass}`}
+                          >
+                            {rank}
+                          </span>
+                        </td>
+                        <td className="py-3">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-bold text-white sm:text-base">
+                              {row.team.team_name}
+                            </span>
+                            {row.team.placement === 1 && (
+                              <span className="rounded border border-amber-400/40 bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-amber-300">
+                                #1 WWCD
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-3 text-right font-mono text-sm font-bold text-cyan-300 sm:text-base">
+                          {row.kills}
+                        </td>
+                        <td className="py-3 text-right font-mono text-sm font-bold text-zinc-300 sm:text-base">
+                          {row.placePts}
+                        </td>
+                        <td className="py-3 pr-4 text-right font-mono text-base font-black text-emerald-400 sm:text-lg">
+                          {row.totalPts}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
       )}
     </div>
   );
