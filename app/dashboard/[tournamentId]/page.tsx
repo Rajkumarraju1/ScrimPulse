@@ -714,7 +714,7 @@ function TournamentDashboardContent() {
               <span>
                 {tournament.status === "completed"
                   ? "Reopen Registration"
-                  : "Close Registration / Mark Completed"}
+                  : "Mark Completed"}
               </span>
             </button>
           </div>

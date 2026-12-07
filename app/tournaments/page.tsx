@@ -142,7 +142,11 @@ export default function TournamentsDirectoryPage() {
   const enrichedTournaments = useMemo(() => {
     return tournaments.map((tournament) => {
       const approved = teamsByTournament[tournament.id] ?? [];
-      const isCompleted = tournament.status === "completed";
+      const isCompleted =
+        tournament.status === "completed" ||
+        approved.some(
+          (team) => team.placement !== null || (team.kills ?? 0) > 0
+        );
       return {
         tournament,
         approvedCount: approved.length,

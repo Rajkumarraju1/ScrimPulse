@@ -7,14 +7,12 @@ import {
   AlertCircle,
   ArrowRight,
   Calendar,
-  Check,
   CheckCircle2,
   Eye,
   EyeOff,
   ExternalLink,
   Gamepad2,
   IndianRupee,
-  Link2,
   Loader2,
   LogOut,
   QrCode,
@@ -75,9 +73,6 @@ export default function CreateTournamentPage() {
   // Organizer existing tournaments state
   const [myTournaments, setMyTournaments] = useState<Tournament[]>([]);
   const [loadingTournaments, setLoadingTournaments] = useState(false);
-  const [copiedTournamentId, setCopiedTournamentId] = useState<string | null>(
-    null
-  );
   const [deletingTournamentId, setDeletingTournamentId] = useState<
     string | null
   >(null);
@@ -205,19 +200,6 @@ export default function CreateTournamentPage() {
     setTournamentActionError(null);
     setAuthMessage(null);
     setAuthError(null);
-  }
-
-  async function handleCopyTournamentLink(tournamentId: string) {
-    const url = `https://scrims.site/t/${tournamentId}`;
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopiedTournamentId(tournamentId);
-      setTimeout(() => {
-        setCopiedTournamentId((prev) => (prev === tournamentId ? null : prev));
-      }, 2000);
-    } catch {
-      setTournamentActionError("Could not copy link to clipboard.");
-    }
   }
 
   async function handleDeleteTournament(tournament: Tournament) {
@@ -602,8 +584,7 @@ export default function CreateTournamentPage() {
                     My Tournaments
                   </h2>
                   <p className="text-xs text-zinc-400">
-                    Jump back into your active lobbies or share registration
-                    links.
+                    Manage your active lobbies or review past tournaments.
                   </p>
                 </div>
                 <span className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 font-mono text-xs font-semibold text-cyan-300">
@@ -631,7 +612,6 @@ export default function CreateTournamentPage() {
               ) : (
                 <div className="mt-4 space-y-3">
                   {myTournaments.map((t) => {
-                    const isCopied = copiedTournamentId === t.id;
                     const isCompleted = t.status === "completed";
                     const isDeleting = deletingTournamentId === t.id;
                     return (
@@ -676,38 +656,18 @@ export default function CreateTournamentPage() {
                           </div>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => handleCopyTournamentLink(t.id)}
-                            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-zinc-700/80 bg-zinc-900 px-3 py-2 text-xs font-semibold text-zinc-200 transition-colors hover:border-cyan-500/50 hover:text-cyan-300 sm:flex-initial"
-                          >
-                            {isCopied ? (
-                              <>
-                                <Check className="h-3.5 w-3.5 text-emerald-400" />
-                                <span className="text-emerald-300">
-                                  {isCompleted
-                                    ? "Results Link Copied!"
-                                    : "Copied!"}
-                                </span>
-                              </>
-                            ) : (
-                              <>
-                                <Link2 className="h-3.5 w-3.5" />
-                                <span>
-                                  {isCompleted
-                                    ? "Copy Results Link"
-                                    : "Copy Registration Link"}
-                                </span>
-                              </>
-                            )}
-                          </button>
-
+                        <div className="flex items-center gap-2 sm:shrink-0">
                           <Link
                             href={`/dashboard/${t.id}`}
-                            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-bold text-zinc-950 transition-all hover:bg-emerald-400 sm:flex-initial"
+                            className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition-all sm:flex-initial ${
+                              isCompleted
+                                ? "border border-cyan-500/40 bg-cyan-500/15 text-cyan-300 hover:bg-cyan-500/25"
+                                : "bg-emerald-500 text-zinc-950 hover:bg-emerald-400"
+                            }`}
                           >
-                            <span>Open Dashboard</span>
+                            <span>
+                              {isCompleted ? "View Results" : "Open Dashboard"}
+                            </span>
                             <ExternalLink className="h-3.5 w-3.5" />
                           </Link>
 
