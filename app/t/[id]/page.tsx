@@ -5,7 +5,9 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
+  Copy,
   Gamepad2,
   ImagePlus,
   IndianRupee,
@@ -15,10 +17,12 @@ import {
   Send,
   Share2,
   Skull,
+  Smartphone,
   Trash2,
   Trophy,
   Upload,
   Users,
+  Wallet,
 } from "lucide-react";
 import { Navbar } from "@/components/Navbar";
 import { type PlayerEntry, supabase, type Tournament } from "@/lib/supabase";
@@ -70,6 +74,7 @@ function PublicRegistrationContent() {
   const [submittedTeamName, setSubmittedTeamName] = useState<string | null>(
     null
   );
+  const [copiedUpi, setCopiedUpi] = useState(false);
 
   useEffect(() => {
     if (!tournamentId) return;
@@ -296,6 +301,17 @@ function PublicRegistrationContent() {
       setScreenshotPreview(null);
     }
     setSubmitError(null);
+  }
+
+  async function handleCopyUpiId() {
+    if (!tournament?.upi_id) return;
+    try {
+      await navigator.clipboard.writeText(tournament.upi_id);
+      setCopiedUpi(true);
+      setTimeout(() => setCopiedUpi(false), 2000);
+    } catch {
+      setSubmitError("Could not copy UPI ID to clipboard.");
+    }
   }
 
   const whatsappShareUrl = useMemo(() => {
@@ -607,13 +623,99 @@ function PublicRegistrationContent() {
               </div>
             </div>
 
-            {/* Payment Screenshot Upload */}
+            {/* Step 1: Pay Entry Fee (when entry_fee > 0) */}
+            {tournament.entry_fee > 0 && (
+              <div className="rounded-2xl border border-emerald-500/45 bg-gradient-to-br from-emerald-500/[0.1] via-zinc-900/90 to-cyan-500/[0.08] p-4 shadow-[0_0_30px_rgba(16,185,129,0.08)] sm:p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Wallet className="h-4.5 w-4.5 text-emerald-400" />
+                    <h3 className="text-sm font-extrabold text-white sm:text-base">
+                      Step 1: Pay Entry Fee (₹{tournament.entry_fee})
+                    </h3>
+                  </div>
+                  <span className="rounded-md border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 font-mono text-[11px] font-bold text-emerald-300">
+                    UPI Payment
+                  </span>
+                </div>
+
+                {tournament.qr_code_url && (
+                  <div className="mt-4 flex flex-col items-center">
+                    <div className="rounded-2xl border border-zinc-700 bg-white p-3 shadow-lg">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={tournament.qr_code_url}
+                        alt="Organizer UPI payment QR code"
+                        className="h-52 w-52 object-contain sm:h-56 sm:w-56"
+                      />
+                    </div>
+                    <p className="mt-2 text-[11px] font-medium text-zinc-400">
+                      Scan with GPay, PhonePe, Paytm, or any UPI app
+                    </p>
+                  </div>
+                )}
+
+                {tournament.upi_id ? (
+                  <div className="mt-4 space-y-3">
+                    <div className="flex flex-col gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/90 p-3 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-bold uppercase tracking-widest text-zinc-500">
+                          Organizer UPI ID
+                        </p>
+                        <p className="mt-0.5 truncate font-mono text-sm font-bold text-cyan-300">
+                          {tournament.upi_id}
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleCopyUpiId}
+                        className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3.5 py-2 text-xs font-bold text-cyan-300 transition-colors hover:bg-cyan-500/20"
+                      >
+                        {copiedUpi ? (
+                          <>
+                            <Check className="h-3.5 w-3.5" />
+                            <span>Copied!</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" />
+                            <span>Copy UPI ID</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    <a
+                      href={`upi://pay?pa=${encodeURIComponent(
+                        tournament.upi_id
+                      )}&pn=${encodeURIComponent(tournament.title)}&am=${
+                        tournament.entry_fee
+                      }&cu=INR`}
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-cyan-400 px-4 py-3 text-sm font-extrabold text-zinc-950 shadow-[0_0_20px_rgba(34,211,238,0.28)] transition-all hover:bg-cyan-300 active:scale-[0.99]"
+                    >
+                      <Smartphone className="h-4 w-4" />
+                      <span>Pay ₹{tournament.entry_fee} via UPI App</span>
+                    </a>
+                  </div>
+                ) : !tournament.qr_code_url ? (
+                  <p className="mt-3 text-xs text-zinc-300">
+                    No UPI ID or QR code was attached to this tournament.
+                    Please confirm payment details with the organizer before
+                    uploading your screenshot below.
+                  </p>
+                ) : null}
+              </div>
+            )}
+
+            {/* Step 2: Payment Screenshot Upload */}
             <div className="rounded-2xl border border-zinc-800/90 bg-zinc-900/40 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <ImagePlus className="h-4 w-4 text-emerald-400" />
                   <h3 className="text-sm font-bold text-white">
-                    Payment Screenshot
+                    {tournament.entry_fee > 0
+                      ? "Step 2: Upload Payment Screenshot"
+                      : "Payment Screenshot"}
                   </h3>
                 </div>
                 {tournament.entry_fee > 0 ? (

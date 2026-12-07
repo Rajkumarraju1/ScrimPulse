@@ -13,11 +13,15 @@ import {
   IndianRupee,
   Loader2,
   LogOut,
+  QrCode,
   RotateCcw,
   Shield,
   Skull,
+  Trash2,
   Trophy,
+  Upload,
   Users,
+  Wallet,
 } from "lucide-react";
 import { Navbar } from "@/components/Navbar";
 import {
@@ -51,6 +55,9 @@ export default function CreateTournamentPage() {
   const [game, setGame] = useState<GameOption>("Free Fire MAX");
   const [mode, setMode] = useState<ModeOption>("Squad");
   const [entryFee, setEntryFee] = useState<string>("0");
+  const [upiId, setUpiId] = useState("");
+  const [qrCodeFile, setQrCodeFile] = useState<File | null>(null);
+  const [qrCodePreview, setQrCodePreview] = useState<string | null>(null);
   const [prizePool, setPrizePool] = useState("");
   const [killPoint, setKillPoint] = useState<string>("1");
   const [placementPoints, setPlacementPoints] = useState<PlacementPointsMap>({
@@ -88,6 +95,14 @@ export default function CreateTournamentPage() {
       subscription.unsubscribe();
     };
   }, []);
+
+  useEffect(() => {
+    return () => {
+      if (qrCodePreview) {
+        URL.revokeObjectURL(qrCodePreview);
+      }
+    };
+  }, [qrCodePreview]);
 
   async function handleAuthSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -153,6 +168,49 @@ export default function CreateTournamentPage() {
     setPlacementPoints({ ...DEFAULT_PLACEMENT_POINTS });
   }
 
+  function handleQrCodeChange(e: React.ChangeEvent<HTMLInputElement>) {
+    setFormError(null);
+    const file = e.target.files?.[0] ?? null;
+
+    if (qrCodePreview) {
+      URL.revokeObjectURL(qrCodePreview);
+      setQrCodePreview(null);
+    }
+
+    if (!file) {
+      setQrCodeFile(null);
+      return;
+    }
+
+    if (!file.type.startsWith("image/")) {
+      setFormError("Please upload a valid QR image file (PNG, JPG, or WEBP).");
+      setQrCodeFile(null);
+      return;
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      setFormError("QR code image must be 5 MB or smaller.");
+      setQrCodeFile(null);
+      return;
+    }
+
+    setQrCodeFile(file);
+    setQrCodePreview(URL.createObjectURL(file));
+  }
+
+  function handleRemoveQrCode() {
+    if (qrCodePreview) {
+      URL.revokeObjectURL(qrCodePreview);
+      setQrCodePreview(null);
+    }
+    setQrCodeFile(null);
+  }
+
+  const parsedEntryFeePreview = Math.max(
+    0,
+    Number.parseInt(entryFee, 10) || 0
+  );
+
   async function handleCreateTournament(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setFormError(null);
@@ -160,6 +218,15 @@ export default function CreateTournamentPage() {
     const trimmedTitle = title.trim();
     if (!trimmedTitle) {
       setFormError("Please enter a tournament title.");
+      return;
+    }
+
+    const parsedEntryFee = Math.max(0, Number.parseInt(entryFee, 10) || 0);
+    const trimmedUpiId = upiId.trim();
+    if (parsedEntryFee > 0 && !trimmedUpiId) {
+      setFormError(
+        "Please enter your Organizer UPI ID so players know where to pay."
+      );
       return;
     }
 
@@ -176,8 +243,36 @@ export default function CreateTournamentPage() {
         return;
       }
 
-      const parsedEntryFee = Math.max(0, Number.parseInt(entryFee, 10) || 0);
       const parsedKillPoint = Math.max(0, Number.parseInt(killPoint, 10) || 0);
+
+      let uploadedQrUrl: string | null = null;
+      if (parsedEntryFee > 0 && qrCodeFile) {
+        const fileExt = qrCodeFile.name.split(".").pop()?.toLowerCase() || "png";
+        const uniqueId =
+          typeof crypto !== "undefined" && "randomUUID" in crypto
+            ? crypto.randomUUID()
+            : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const filePath = `qr/${currentUser.id}/${Date.now()}-${uniqueId}.${fileExt}`;
+
+        const { error: uploadError } = await supabase.storage
+          .from("screenshots")
+          .upload(filePath, qrCodeFile, {
+            cacheControl: "3600",
+            upsert: false,
+          });
+
+        if (uploadError) {
+          setFormError(
+            `Failed to upload QR code image: ${uploadError.message}`
+          );
+          return;
+        }
+
+        const { data: urlData } = supabase.storage
+          .from("screenshots")
+          .getPublicUrl(filePath);
+        uploadedQrUrl = urlData.publicUrl;
+      }
 
       const normalizedPlacementPoints: PlacementPointsMap = {};
       for (const rank of RANKS) {
@@ -198,6 +293,8 @@ export default function CreateTournamentPage() {
           prize_pool: prizePool.trim() || null,
           kill_point: parsedKillPoint,
           placement_points: normalizedPlacementPoints,
+          upi_id: parsedEntryFee > 0 ? trimmedUpiId : null,
+          qr_code_url: parsedEntryFee > 0 ? uploadedQrUrl : null,
         })
         .select("id")
         .single();
@@ -556,6 +653,97 @@ export default function CreateTournamentPage() {
                     />
                   </div>
                 </div>
+
+                {/* Organizer UPI Collection (shown when Entry Fee > 0) */}
+                {parsedEntryFeePreview > 0 && (
+                  <div className="rounded-2xl border border-emerald-500/35 bg-emerald-500/[0.06] p-4 sm:p-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Wallet className="h-4 w-4 text-emerald-400" />
+                        <h2 className="text-sm font-bold text-white">
+                          UPI Payment Collection
+                        </h2>
+                      </div>
+                      <span className="rounded-md border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-300">
+                        Entry: ₹{parsedEntryFeePreview}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-zinc-400">
+                      Players will see your UPI ID and QR code on the
+                      registration page before uploading their payment
+                      screenshot.
+                    </p>
+
+                    <div className="mt-4 space-y-4">
+                      <div>
+                        <label
+                          htmlFor="organizer-upi-id"
+                          className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-zinc-300"
+                        >
+                          Organizer UPI ID{" "}
+                          <span className="text-rose-400">*</span>
+                        </label>
+                        <input
+                          id="organizer-upi-id"
+                          type="text"
+                          required={parsedEntryFeePreview > 0}
+                          value={upiId}
+                          onChange={(e) => setUpiId(e.target.value)}
+                          placeholder="yourname@okaxis or 9876543210@ybl"
+                          className="w-full rounded-xl border border-zinc-800 bg-zinc-950/90 px-3.5 py-2.5 font-mono text-sm text-white placeholder-zinc-500 transition-colors focus:border-emerald-500 focus:outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <div className="mb-1.5 flex items-center justify-between">
+                          <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-300">
+                            <QrCode className="h-3.5 w-3.5 text-cyan-400" />
+                            <span>Payment QR Code Image (Optional)</span>
+                          </span>
+                          {qrCodeFile && (
+                            <button
+                              type="button"
+                              onClick={handleRemoveQrCode}
+                              className="inline-flex items-center gap-1 text-xs font-medium text-zinc-400 transition-colors hover:text-rose-400"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              <span>Remove</span>
+                            </button>
+                          )}
+                        </div>
+
+                        <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-zinc-700 bg-zinc-950/70 px-4 py-4 text-center transition-colors hover:border-cyan-500/60">
+                          <Upload className="h-5 w-5 text-zinc-400" />
+                          <span className="mt-1.5 text-xs font-semibold text-zinc-200 sm:text-sm">
+                            {qrCodeFile
+                              ? qrCodeFile.name
+                              : "Tap to upload GPay / PhonePe / Paytm QR"}
+                          </span>
+                          <span className="mt-0.5 text-[11px] text-zinc-500">
+                            PNG, JPG, or WEBP up to 5 MB
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            onChange={handleQrCodeChange}
+                            className="sr-only"
+                          />
+                        </label>
+
+                        {qrCodePreview && (
+                          <div className="mt-3 flex justify-center rounded-xl border border-zinc-800 bg-white p-3">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={qrCodePreview}
+                              alt="Uploaded payment QR code preview"
+                              className="max-h-48 rounded-md object-contain"
+                            />
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {/* Placement Points Ranks 1–10 */}
                 <div className="rounded-2xl border border-zinc-800/90 bg-zinc-900/40 p-4 sm:p-5">
