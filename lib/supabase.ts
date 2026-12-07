@@ -20,6 +20,7 @@ export interface Tournament {
   kill_point: number;
   placement_points: PlacementPointsMap;
   is_pro: boolean;
+  status: "open" | "completed";
   upi_id: string | null;
   qr_code_url: string | null;
   created_at: string;

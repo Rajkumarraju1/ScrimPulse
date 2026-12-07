@@ -74,7 +74,6 @@ export default function CreateTournamentPage() {
 
   // Organizer existing tournaments state
   const [myTournaments, setMyTournaments] = useState<Tournament[]>([]);
-  const [completedMap, setCompletedMap] = useState<Record<string, boolean>>({});
   const [loadingTournaments, setLoadingTournaments] = useState(false);
   const [copiedTournamentId, setCopiedTournamentId] = useState<string | null>(
     null
@@ -142,31 +141,7 @@ export default function CreateTournamentPage() {
       if (!active) return;
 
       if (!error && data) {
-        const fetchedTournaments = data as Tournament[];
-        const nextCompleted: Record<string, boolean> = {};
-
-        if (fetchedTournaments.length > 0) {
-          const tournamentIds = fetchedTournaments.map((t) => t.id);
-          const { data: teamRows } = await supabase
-            .from("teams")
-            .select("tournament_id, placement, kills")
-            .in("tournament_id", tournamentIds);
-
-          if (!active) return;
-
-          for (const row of (teamRows ?? []) as {
-            tournament_id: string;
-            placement: number | null;
-            kills: number | null;
-          }[]) {
-            if (row.placement !== null || (row.kills ?? 0) > 0) {
-              nextCompleted[row.tournament_id] = true;
-            }
-          }
-        }
-
-        setMyTournaments(fetchedTournaments);
-        setCompletedMap(nextCompleted);
+        setMyTournaments(data as Tournament[]);
       }
       setLoadingTournaments(false);
     }
@@ -227,7 +202,6 @@ export default function CreateTournamentPage() {
     await supabase.auth.signOut();
     setUser(null);
     setMyTournaments([]);
-    setCompletedMap({});
     setTournamentActionError(null);
     setAuthMessage(null);
     setAuthError(null);
@@ -266,11 +240,6 @@ export default function CreateTournamentPage() {
       }
 
       setMyTournaments((prev) => prev.filter((item) => item.id !== tournament.id));
-      setCompletedMap((prev) => {
-        const next = { ...prev };
-        delete next[tournament.id];
-        return next;
-      });
     } catch (err) {
       setTournamentActionError(
         err instanceof Error ? err.message : "Failed to delete tournament."
@@ -663,7 +632,7 @@ export default function CreateTournamentPage() {
                 <div className="mt-4 space-y-3">
                   {myTournaments.map((t) => {
                     const isCopied = copiedTournamentId === t.id;
-                    const isCompleted = Boolean(completedMap[t.id]);
+                    const isCompleted = t.status === "completed";
                     const isDeleting = deletingTournamentId === t.id;
                     return (
                       <div

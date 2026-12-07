@@ -24,6 +24,7 @@ import {
   IndianRupee,
   Link2,
   Loader2,
+  Lock,
   MessageCircle,
   RefreshCw,
   Save,
@@ -31,6 +32,7 @@ import {
   Skull,
   Table2,
   Trophy,
+  Unlock,
   Users,
   X,
   XCircle,
@@ -152,6 +154,7 @@ function TournamentDashboardContent() {
     null
   );
   const [exportingPng, setExportingPng] = useState(false);
+  const [togglingStatus, setTogglingStatus] = useState(false);
   const pointsTableRef = useRef<HTMLDivElement | null>(null);
 
   const applyDashboardResult = useCallback(
@@ -404,6 +407,22 @@ function TournamentDashboardContent() {
         })
       );
 
+      const hasScores = updates.some(
+        (u) => u.placement !== null || u.kills > 0
+      );
+      if (hasScores && tournament && tournament.status !== "completed") {
+        const { error: statusError } = await supabase
+          .from("tournaments")
+          .update({ status: "completed" })
+          .eq("id", tournament.id);
+
+        if (!statusError) {
+          setTournament((prev) =>
+            prev ? { ...prev, status: "completed" } : prev
+          );
+        }
+      }
+
       setResultsSavedBanner(
         `Saved match results for ${updates.length} approved team${
           updates.length === 1 ? "" : "s"
@@ -452,6 +471,22 @@ function TournamentDashboardContent() {
       link.download = `${slug}-points-table.png`;
       link.href = dataUrl;
       link.click();
+
+      const hasScores = standings.some(
+        (row) => row.placement !== null || row.kills > 0
+      );
+      if (hasScores && tournament.status !== "completed") {
+        const { error: statusError } = await supabase
+          .from("tournaments")
+          .update({ status: "completed" })
+          .eq("id", tournament.id);
+
+        if (!statusError) {
+          setTournament((prev) =>
+            prev ? { ...prev, status: "completed" } : prev
+          );
+        }
+      }
     } catch (err) {
       setResultsError(
         err instanceof Error
@@ -463,6 +498,36 @@ function TournamentDashboardContent() {
         scrollParent.scrollLeft = previousScrollLeft;
       }
       setExportingPng(false);
+    }
+  }
+
+  async function handleToggleTournamentStatus() {
+    if (!tournament) return;
+    const nextStatus =
+      tournament.status === "completed" ? "open" : "completed";
+    setActionError(null);
+    setTogglingStatus(true);
+
+    try {
+      const { error: updateError } = await supabase
+        .from("tournaments")
+        .update({ status: nextStatus })
+        .eq("id", tournament.id);
+
+      if (updateError) {
+        setActionError(updateError.message);
+        return;
+      }
+
+      setTournament((prev) =>
+        prev ? { ...prev, status: nextStatus } : prev
+      );
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : "Failed to update tournament status."
+      );
+    } finally {
+      setTogglingStatus(false);
     }
   }
 
@@ -567,6 +632,15 @@ function TournamentDashboardContent() {
               <span className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-xs font-semibold text-cyan-300">
                 {tournament.game} • {tournament.mode}
               </span>
+              {tournament.status === "completed" ? (
+                <span className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-xs font-semibold text-cyan-300">
+                  Completed
+                </span>
+              ) : (
+                <span className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 text-xs font-semibold text-emerald-300">
+                  Registration Open
+                </span>
+              )}
             </div>
 
             <h1 className="mt-3 text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
@@ -623,6 +697,26 @@ function TournamentDashboardContent() {
               <ExternalLink className="h-3.5 w-3.5" />
               <span>Public Form</span>
             </Link>
+
+            <button
+              type="button"
+              onClick={handleToggleTournamentStatus}
+              disabled={togglingStatus}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-700/80 bg-zinc-900 px-3.5 py-2.5 text-xs font-semibold text-zinc-200 transition-colors hover:border-amber-500/50 hover:text-amber-300 disabled:opacity-50"
+            >
+              {togglingStatus ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : tournament.status === "completed" ? (
+                <Unlock className="h-3.5 w-3.5 text-emerald-400" />
+              ) : (
+                <Lock className="h-3.5 w-3.5 text-amber-400" />
+              )}
+              <span>
+                {tournament.status === "completed"
+                  ? "Reopen Registration"
+                  : "Close Registration / Mark Completed"}
+              </span>
+            </button>
           </div>
         </div>
 

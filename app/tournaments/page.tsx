@@ -142,9 +142,7 @@ export default function TournamentsDirectoryPage() {
   const enrichedTournaments = useMemo(() => {
     return tournaments.map((tournament) => {
       const approved = teamsByTournament[tournament.id] ?? [];
-      const isCompleted = approved.some(
-        (team) => team.placement !== null || (team.kills ?? 0) > 0
-      );
+      const isCompleted = tournament.status === "completed";
       return {
         tournament,
         approvedCount: approved.length,
@@ -361,7 +359,7 @@ export default function TournamentsDirectoryPage() {
                       {isCompleted ? (
                         <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/35 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-semibold text-cyan-300">
                           <CheckCircle2 className="h-3 w-3" />
-                          Completed • View Results
+                          Completed
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300">
@@ -433,7 +431,13 @@ export default function TournamentsDirectoryPage() {
                     }`}
                   >
                     <span>
-                      {isCompleted ? "View Points Table" : "Register Squad"}
+                      {isCompleted
+                        ? "View Results"
+                        : tournament.mode.trim().toLowerCase() === "solo"
+                          ? "Register Solo"
+                          : tournament.mode.trim().toLowerCase() === "duo"
+                            ? "Register Duo"
+                            : "Register Squad"}
                     </span>
                     <ArrowRight className="h-3.5 w-3.5" />
                   </Link>
