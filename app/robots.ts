@@ -6,7 +6,7 @@ export default function robots(): MetadataRoute.Robots {
       {
         userAgent: "*",
         allow: ["/", "/tournaments", "/t/"],
-        disallow: ["/admin", "/dashboard", "/create", "/api/"],
+        disallow: ["/admin", "/dashboard", "/create", "/api/", "/promo"],
       },
     ],
     sitemap: "https://scrims.site/sitemap.xml",
