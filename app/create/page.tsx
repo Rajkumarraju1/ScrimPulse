@@ -6,11 +6,15 @@ import type { User } from "@supabase/supabase-js";
 import {
   AlertCircle,
   ArrowRight,
+  Calendar,
+  Check,
   CheckCircle2,
   Eye,
   EyeOff,
+  ExternalLink,
   Gamepad2,
   IndianRupee,
+  Link2,
   Loader2,
   LogOut,
   QrCode,
@@ -23,6 +27,7 @@ import {
   Users,
   Wallet,
 } from "lucide-react";
+import Link from "next/link";
 import { Navbar } from "@/components/Navbar";
 import {
   DEFAULT_PLACEMENT_POINTS,
@@ -30,6 +35,7 @@ import {
   type ModeOption,
   type PlacementPointsMap,
   supabase,
+  type Tournament,
 } from "@/lib/supabase";
 
 const GAMES: GameOption[] = ["Free Fire MAX", "BGMI", "Valorant"];
@@ -65,6 +71,13 @@ export default function CreateTournamentPage() {
   });
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  // Organizer existing tournaments state
+  const [myTournaments, setMyTournaments] = useState<Tournament[]>([]);
+  const [loadingTournaments, setLoadingTournaments] = useState(false);
+  const [copiedTournamentId, setCopiedTournamentId] = useState<string | null>(
+    null
+  );
 
   useEffect(() => {
     let active = true;
@@ -103,6 +116,35 @@ export default function CreateTournamentPage() {
       }
     };
   }, [qrCodePreview]);
+
+  useEffect(() => {
+    const userId = user?.id;
+    if (!userId) return;
+
+    let active = true;
+
+    async function fetchOrganizerTournaments() {
+      setLoadingTournaments(true);
+      const { data, error } = await supabase
+        .from("tournaments")
+        .select("*")
+        .eq("organizer_id", userId)
+        .order("created_at", { ascending: false });
+
+      if (!active) return;
+
+      if (!error && data) {
+        setMyTournaments(data as Tournament[]);
+      }
+      setLoadingTournaments(false);
+    }
+
+    fetchOrganizerTournaments();
+
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
 
   async function handleAuthSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -152,8 +194,22 @@ export default function CreateTournamentPage() {
   async function handleSignOut() {
     await supabase.auth.signOut();
     setUser(null);
+    setMyTournaments([]);
     setAuthMessage(null);
     setAuthError(null);
+  }
+
+  async function handleCopyRegistrationLink(tournamentId: string) {
+    const url = `https://scrims.site/t/${tournamentId}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedTournamentId(tournamentId);
+      setTimeout(() => {
+        setCopiedTournamentId((prev) => (prev === tournamentId ? null : prev));
+      }, 2000);
+    } catch {
+      setFormError("Could not copy registration link to clipboard.");
+    }
   }
 
   function handlePlacementChange(rank: string, rawValue: string) {
@@ -497,6 +553,109 @@ export default function CreateTournamentPage() {
                 <span>Sign Out</span>
               </button>
             </div>
+
+            {/* Organizer My Tournaments Section */}
+            <section
+              id="my-tournaments"
+              className="rounded-2xl border border-zinc-800 bg-zinc-950/90 p-5 sm:p-6"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 pb-4">
+                <div>
+                  <h2 className="text-lg font-bold text-white">
+                    My Tournaments
+                  </h2>
+                  <p className="text-xs text-zinc-400">
+                    Jump back into your active lobbies or share registration
+                    links.
+                  </p>
+                </div>
+                <span className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 font-mono text-xs font-semibold text-cyan-300">
+                  {myTournaments.length} Total
+                </span>
+              </div>
+
+              {loadingTournaments ? (
+                <div className="mt-4 flex items-center justify-center gap-2 py-6 text-xs text-zinc-400">
+                  <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+                  <span>Loading your tournaments…</span>
+                </div>
+              ) : myTournaments.length === 0 ? (
+                <p className="mt-4 text-xs text-zinc-500">
+                  You haven&apos;t launched a tournament yet. Create your first
+                  scrim below.
+                </p>
+              ) : (
+                <div className="mt-4 space-y-3">
+                  {myTournaments.map((t) => {
+                    const isCopied = copiedTournamentId === t.id;
+                    return (
+                      <div
+                        key={t.id}
+                        className="flex flex-col gap-3 rounded-xl border border-zinc-800/90 bg-zinc-900/50 p-4 sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="truncate text-sm font-bold text-white sm:text-base">
+                              {t.title}
+                            </h3>
+                            <span className="rounded-md border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 text-[11px] font-semibold text-cyan-300">
+                              {t.game} • {t.mode}
+                            </span>
+                          </div>
+
+                          <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-zinc-400">
+                            <span className="font-mono text-emerald-300">
+                              {t.entry_fee === 0
+                                ? "Free Entry"
+                                : `Entry: ₹${t.entry_fee}`}
+                            </span>
+                            {t.prize_pool && (
+                              <span className="text-amber-300">
+                                Prize: {t.prize_pool}
+                              </span>
+                            )}
+                            <span className="inline-flex items-center gap-1 text-zinc-500">
+                              <Calendar className="h-3 w-3" />
+                              {new Date(t.created_at).toLocaleDateString()}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col gap-2 sm:flex-row sm:shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleCopyRegistrationLink(t.id)}
+                            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-700/80 bg-zinc-900 px-3 py-2 text-xs font-semibold text-zinc-200 transition-colors hover:border-cyan-500/50 hover:text-cyan-300"
+                          >
+                            {isCopied ? (
+                              <>
+                                <Check className="h-3.5 w-3.5 text-emerald-400" />
+                                <span className="text-emerald-300">
+                                  Copied!
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                <Link2 className="h-3.5 w-3.5" />
+                                <span>Copy Registration Link</span>
+                              </>
+                            )}
+                          </button>
+
+                          <Link
+                            href={`/dashboard/${t.id}`}
+                            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-bold text-zinc-950 transition-all hover:bg-emerald-400"
+                          >
+                            <span>Open Dashboard</span>
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </Link>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
 
             <form
               onSubmit={handleCreateTournament}

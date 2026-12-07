@@ -8,18 +8,11 @@ import {
   ImageDown,
   ShieldCheck,
   Timer,
-  Trophy,
   Users,
   Zap,
 } from "lucide-react";
+import { LivePointsPreview } from "@/components/LivePointsPreview";
 import { Navbar } from "@/components/Navbar";
-
-const SAMPLE_STANDINGS = [
-  { rank: 1, team: "TEAM PHOENIX", wwcd: 1, placePts: 12, kills: 14, total: 26 },
-  { rank: 2, team: "VORTEX ESPORTS", wwcd: 0, placePts: 9, kills: 11, total: 20 },
-  { rank: 3, team: "NOVA SYNDICATE", wwcd: 0, placePts: 8, kills: 9, total: 17 },
-  { rank: 4, team: "APEX PREDATORS", wwcd: 0, placePts: 7, kills: 8, total: 15 },
-];
 
 const FEATURES = [
   {
@@ -117,86 +110,7 @@ export default function HomePage() {
 
             {/* Live Standings Preview Card */}
             <div className="lg:col-span-5">
-              <div className="rounded-2xl border border-zinc-800 bg-zinc-950/90 p-4 shadow-[0_0_50px_rgba(6,182,212,0.1)] sm:p-5">
-                <div className="flex items-center justify-between border-b border-zinc-800/80 pb-3.5">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
-                      <span className="text-[11px] font-semibold uppercase tracking-widest text-emerald-400">
-                        Live Points Table Preview
-                      </span>
-                    </div>
-                    <h2 className="mt-1 text-base font-bold text-white">
-                      Midnight Scrims • Lobby #04
-                    </h2>
-                  </div>
-                  <span className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-xs font-semibold text-cyan-300">
-                    Squad
-                  </span>
-                </div>
-
-                <div className="mt-3.5 overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead>
-                      <tr className="border-b border-zinc-800/80 text-[11px] uppercase tracking-wider text-zinc-500">
-                        <th className="py-2 pr-2 font-medium">#</th>
-                        <th className="py-2 pr-2 font-medium">Team</th>
-                        <th className="px-2 py-2 text-right font-medium">Place</th>
-                        <th className="px-2 py-2 text-right font-medium">Kills</th>
-                        <th className="py-2 pl-2 text-right font-semibold text-emerald-400">
-                          Total
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-zinc-900 font-mono">
-                      {SAMPLE_STANDINGS.map((row) => (
-                        <tr
-                          key={row.rank}
-                          className={
-                            row.rank === 1
-                              ? "bg-emerald-500/[0.07]"
-                              : "hover:bg-zinc-900/60"
-                          }
-                        >
-                          <td className="py-2.5 pr-2 font-bold text-zinc-300">
-                            {row.rank === 1 ? (
-                              <span className="inline-flex h-5 w-5 items-center justify-center rounded bg-emerald-500/20 text-emerald-300">
-                                1
-                              </span>
-                            ) : (
-                              `0${row.rank}`
-                            )}
-                          </td>
-                          <td className="py-2.5 pr-2 font-sans text-xs font-semibold text-zinc-100">
-                            <div className="flex items-center gap-1.5">
-                              <span>{row.team}</span>
-                              {row.wwcd > 0 && (
-                                <Trophy className="h-3.5 w-3.5 text-amber-400" />
-                              )}
-                            </div>
-                          </td>
-                          <td className="px-2 py-2.5 text-right tabular-nums text-zinc-400">
-                            {row.placePts}
-                          </td>
-                          <td className="px-2 py-2.5 text-right tabular-nums text-cyan-300">
-                            {row.kills}
-                          </td>
-                          <td className="py-2.5 pl-2 text-right font-bold tabular-nums text-emerald-400">
-                            {row.total}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-
-                <div className="mt-4 flex items-center justify-between rounded-xl border border-zinc-800/80 bg-zinc-900/60 px-3 py-2.5 text-xs text-zinc-400">
-                  <span>1 Kill = 1 Pt • Ranks 1–10</span>
-                  <span className="font-semibold text-cyan-300">
-                    Free Fire MAX
-                  </span>
-                </div>
-              </div>
+              <LivePointsPreview />
             </div>
           </div>
         </section>
