@@ -29,7 +29,11 @@ import Link from "next/link";
 import { Navbar } from "@/components/Navbar";
 import { PlanStatusBadge } from "@/components/PlanStatusBadge";
 import { UpgradeModal } from "@/components/UpgradeModal";
-import { useOrganizerSubscription } from "@/lib/subscription";
+import {
+  computeSubscriptionState,
+  fetchOrInitOrganizerSubscription,
+  useOrganizerSubscription,
+} from "@/lib/subscription";
 import {
   DEFAULT_PLACEMENT_POINTS,
   type GameOption,
@@ -85,7 +89,7 @@ export default function CreateTournamentPage() {
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
   const [upgradeReason, setUpgradeReason] = useState<string | null>(null);
 
-  const subscription = useOrganizerSubscription(user?.id, true);
+  const subscription = useOrganizerSubscription(user?.id);
 
   useEffect(() => {
     let active = true;
@@ -333,6 +337,21 @@ export default function CreateTournamentPage() {
         return;
       }
 
+      const freshSubRow = subscription.loading
+        ? await fetchOrInitOrganizerSubscription(currentUser.id)
+        : subscription.row;
+      const freshSub = freshSubRow
+        ? computeSubscriptionState(freshSubRow)
+        : subscription;
+
+      if (freshSub.effectivePlan === "free" && freshSub.freeSecondsRemaining === 0) {
+        setUpgradeReason(
+          "Your 3-hour daily free trial has ended for today. Upgrade to Starter (₹99/mo) or Scrims Pro (₹399/mo) to create new tournaments."
+        );
+        setUpgradeModalOpen(true);
+        return;
+      }
+
       const parsedKillPoint = Math.max(0, Number.parseInt(killPoint, 10) || 0);
 
       let uploadedQrUrl: string | null = null;
@@ -385,7 +404,7 @@ export default function CreateTournamentPage() {
           placement_points: normalizedPlacementPoints,
           upi_id: parsedEntryFee > 0 ? trimmedUpiId : null,
           qr_code_url: parsedEntryFee > 0 ? uploadedQrUrl : null,
-          is_pro: subscription.effectivePlan === "pro",
+          is_pro: freshSub.effectivePlan === "pro",
         })
         .select("id")
         .single();
@@ -393,6 +412,10 @@ export default function CreateTournamentPage() {
       if (error) {
         setFormError(error.message);
         return;
+      }
+
+      if (freshSub.effectivePlan === "free") {
+        await subscription.startDailyFreeWindow();
       }
 
       router.push(`/dashboard/${data.id}`);

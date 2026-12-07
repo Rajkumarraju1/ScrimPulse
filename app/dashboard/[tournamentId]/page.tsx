@@ -206,7 +206,7 @@ function TournamentDashboardContent() {
   );
   const pointsTableRef = useRef<HTMLDivElement | null>(null);
 
-  const subscription = useOrganizerSubscription(tournament?.organizer_id, true);
+  const subscription = useOrganizerSubscription(tournament?.organizer_id);
 
   const applyDashboardResult = useCallback(
     (result: Awaited<ReturnType<typeof queryOrganizerDashboard>>) => {

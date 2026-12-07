@@ -16,6 +16,7 @@ export interface OrganizerSubscriptionRow {
   expires_at: string | null;
   daily_free_date: string;
   daily_free_seconds_used: number;
+  daily_free_started_at: string | null;
   updated_at: string;
 }
 
@@ -33,6 +34,7 @@ export interface SubscriptionRequestRow {
 export interface ComputedSubscriptionState {
   row: OrganizerSubscriptionRow | null;
   effectivePlan: SubscriptionPlan;
+  dailyFreeStartedAt: string | null;
   freeSecondsUsed: number;
   freeSecondsRemaining: number;
   hasActiveAccess: boolean;
@@ -40,12 +42,35 @@ export interface ComputedSubscriptionState {
   expiresAt: string | null;
 }
 
-export function getTodayUtcDateString(): string {
-  return new Date().toISOString().slice(0, 10);
+const IST_DATE_FORMATTER = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Kolkata",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+export function getTodayIstDateString(date: Date = new Date()): string {
+  return IST_DATE_FORMATTER.format(date);
+}
+
+export function isTimestampFromToday(
+  iso: string | null | undefined,
+  nowMs: number = Date.now()
+): boolean {
+  if (!iso) return false;
+  const parsedMs = new Date(iso).getTime();
+  if (Number.isNaN(parsedMs)) return false;
+  return (
+    getTodayIstDateString(new Date(parsedMs)) ===
+    getTodayIstDateString(new Date(nowMs))
+  );
 }
 
 export function formatRemainingTime(seconds: number): string {
   const clamped = Math.max(0, Math.floor(seconds));
+  if (clamped > 0 && clamped < 60) {
+    return `${clamped}s`;
+  }
   const hours = Math.floor(clamped / 3600);
   const minutes = Math.floor((clamped % 3600) / 60);
   if (hours > 0) {
@@ -57,7 +82,6 @@ export function formatRemainingTime(seconds: number): string {
 export function computeSubscriptionState(
   row: OrganizerSubscriptionRow | null
 ): ComputedSubscriptionState {
-  const today = getTodayUtcDateString();
   const nowMs = Date.now();
   const expiresMs = row?.expires_at ? new Date(row.expires_at).getTime() : 0;
   const isValidPaid = Boolean(
@@ -71,17 +95,23 @@ export function computeSubscriptionState(
     effectivePlan = "starter";
   }
 
-  const isSameDay = row?.daily_free_date === today;
-  const freeSecondsUsed = isSameDay
-    ? Math.min(
-        DAILY_FREE_LIMIT_SECONDS,
-        Math.max(0, row?.daily_free_seconds_used ?? 0)
-      )
-    : 0;
-  const freeSecondsRemaining = Math.max(
-    0,
-    DAILY_FREE_LIMIT_SECONDS - freeSecondsUsed
-  );
+  const startedToday = isTimestampFromToday(row?.daily_free_started_at, nowMs);
+  const dailyFreeStartedAt = startedToday
+    ? row?.daily_free_started_at ?? null
+    : null;
+
+  let freeSecondsUsed = 0;
+  let freeSecondsRemaining = DAILY_FREE_LIMIT_SECONDS;
+
+  if (dailyFreeStartedAt) {
+    const startMs = new Date(dailyFreeStartedAt).getTime();
+    const elapsedSeconds = Math.max(0, Math.floor((nowMs - startMs) / 1000));
+    freeSecondsUsed = Math.min(DAILY_FREE_LIMIT_SECONDS, elapsedSeconds);
+    freeSecondsRemaining = Math.max(
+      0,
+      DAILY_FREE_LIMIT_SECONDS - elapsedSeconds
+    );
+  }
 
   const hasActiveAccess =
     effectivePlan !== "free" || freeSecondsRemaining > 0;
@@ -90,6 +120,7 @@ export function computeSubscriptionState(
   return {
     row,
     effectivePlan,
+    dailyFreeStartedAt,
     freeSecondsUsed,
     freeSecondsRemaining,
     hasActiveAccess,
@@ -101,7 +132,7 @@ export function computeSubscriptionState(
 export async function fetchOrInitOrganizerSubscription(
   userId: string
 ): Promise<OrganizerSubscriptionRow | null> {
-  const today = getTodayUtcDateString();
+  const today = getTodayIstDateString();
 
   const { data: existing, error: fetchError } = await supabase
     .from("organizer_subscriptions")
@@ -122,6 +153,7 @@ export async function fetchOrInitOrganizerSubscription(
         expires_at: null,
         daily_free_date: today,
         daily_free_seconds_used: 0,
+        daily_free_started_at: null,
       })
       .select("*")
       .single();
@@ -131,12 +163,17 @@ export async function fetchOrInitOrganizerSubscription(
   }
 
   const typed = existing as OrganizerSubscriptionRow;
-  if (typed.daily_free_date < today) {
+  const startedFromPreviousDay =
+    Boolean(typed.daily_free_started_at) &&
+    !isTimestampFromToday(typed.daily_free_started_at);
+
+  if (startedFromPreviousDay || typed.daily_free_date < today) {
     const { data: resetRow, error: resetError } = await supabase
       .from("organizer_subscriptions")
       .update({
         daily_free_date: today,
         daily_free_seconds_used: 0,
+        daily_free_started_at: null,
         updated_at: new Date().toISOString(),
       })
       .eq("user_id", userId)
@@ -146,19 +183,61 @@ export async function fetchOrInitOrganizerSubscription(
     if (!resetError && resetRow) {
       return resetRow as OrganizerSubscriptionRow;
     }
+
     return {
       ...typed,
       daily_free_date: today,
       daily_free_seconds_used: 0,
+      daily_free_started_at: null,
     };
   }
 
   return typed;
 }
 
+/**
+ * Starts the organizer's 3-hour daily free hosting window if it has not been started today.
+ */
+export async function startDailyFreeWindow(
+  userId: string
+): Promise<OrganizerSubscriptionRow | null> {
+  const current = await fetchOrInitOrganizerSubscription(userId);
+  if (!current) return null;
+
+  if (isTimestampFromToday(current.daily_free_started_at)) {
+    return current;
+  }
+
+  const nowIso = new Date().toISOString();
+  const today = getTodayIstDateString();
+
+  const { data: updated, error } = await supabase
+    .from("organizer_subscriptions")
+    .update({
+      daily_free_date: today,
+      daily_free_started_at: nowIso,
+      updated_at: nowIso,
+    })
+    .eq("user_id", userId)
+    .select("*")
+    .single();
+
+  if (error || !updated) {
+    return {
+      ...current,
+      daily_free_date: today,
+      daily_free_started_at: nowIso,
+      updated_at: nowIso,
+    };
+  }
+
+  return updated as OrganizerSubscriptionRow;
+}
+
 const DEFAULT_SUBSCRIPTION_STATE: ComputedSubscriptionState = {
   row: null,
   effectivePlan: "free",
+  dailyFreeStartedAt: null,
   freeSecondsUsed: 0,
   freeSecondsRemaining: DAILY_FREE_LIMIT_SECONDS,
   hasActiveAccess: true,
@@ -166,10 +245,7 @@ const DEFAULT_SUBSCRIPTION_STATE: ComputedSubscriptionState = {
   expiresAt: null,
 };
 
-export function useOrganizerSubscription(
-  userId: string | null | undefined,
-  trackUsage = false
-) {
+export function useOrganizerSubscription(userId: string | null | undefined) {
   const [computed, setComputed] = useState<ComputedSubscriptionState>(
     DEFAULT_SUBSCRIPTION_STATE
   );
@@ -188,6 +264,16 @@ export function useOrganizerSubscription(
     rowRef.current = fetched;
     setComputed(computeSubscriptionState(fetched));
     setLoading(false);
+  }, [userId]);
+
+  const startWindow = useCallback(async () => {
+    if (!userId) return null;
+    const updated = await startDailyFreeWindow(userId);
+    if (updated) {
+      rowRef.current = updated;
+      setComputed(computeSubscriptionState(updated));
+    }
+    return updated;
   }, [userId]);
 
   useEffect(() => {
@@ -209,53 +295,32 @@ export function useOrganizerSubscription(
     };
   }, [userId]);
 
+  // Real-time 1-second local countdown while today's 3-hour window is active (zero DB writes)
   useEffect(() => {
-    if (!userId || !trackUsage) return;
+    if (!userId) return;
     if (computed.effectivePlan !== "free") return;
+    if (!computed.dailyFreeStartedAt) return;
     if (computed.freeSecondsRemaining <= 0) return;
 
-    let active = true;
-
-    const intervalId = window.setInterval(async () => {
-      const current = rowRef.current;
-      if (!current || !active) return;
-
-      const today = getTodayUtcDateString();
-      const baseUsed =
-        current.daily_free_date < today ? 0 : current.daily_free_seconds_used;
-
-      if (baseUsed >= DAILY_FREE_LIMIT_SECONDS) return;
-
-      const nextUsed = Math.min(DAILY_FREE_LIMIT_SECONDS, baseUsed + 60);
-      const { data: updated, error } = await supabase
-        .from("organizer_subscriptions")
-        .update({
-          daily_free_date: today,
-          daily_free_seconds_used: nextUsed,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("user_id", userId)
-        .select("*")
-        .single();
-
-      if (!active) return;
-
-      if (!error && updated) {
-        const nextRow = updated as OrganizerSubscriptionRow;
-        rowRef.current = nextRow;
-        setComputed(computeSubscriptionState(nextRow));
-      }
-    }, 60000);
+    const intervalId = window.setInterval(() => {
+      if (!rowRef.current) return;
+      setComputed(computeSubscriptionState(rowRef.current));
+    }, 1000);
 
     return () => {
-      active = false;
       window.clearInterval(intervalId);
     };
-  }, [computed.effectivePlan, computed.freeSecondsRemaining, trackUsage, userId]);
+  }, [
+    computed.dailyFreeStartedAt,
+    computed.effectivePlan,
+    computed.freeSecondsRemaining,
+    userId,
+  ]);
 
   return {
     ...computed,
     loading: userId ? loading : false,
     reload,
+    startDailyFreeWindow: startWindow,
   };
 }
