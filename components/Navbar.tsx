@@ -80,6 +80,12 @@ export function Navbar({ showCreateCta = true }: NavbarProps) {
           >
             Overview
           </Link>
+          <Link
+            href="/tournaments"
+            className="rounded-lg px-2.5 py-2 text-xs font-semibold text-zinc-300 transition-colors hover:text-emerald-400 sm:px-3 sm:text-sm"
+          >
+            Browse Scrims
+          </Link>
           {hasSession && (
             <Link
               href="/create"

@@ -463,10 +463,17 @@ function PublicRegistrationContent() {
       {/* Tournament Overview Card */}
       <section className="rounded-2xl border border-zinc-800 bg-zinc-950/90 p-5 shadow-[0_0_45px_rgba(16,185,129,0.08)] sm:p-7">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-300">
-            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
-            Open for Registration
-          </span>
+          {hasSavedResults ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-700 bg-zinc-900 px-3 py-1 text-xs font-semibold text-zinc-300">
+              <CheckCircle2 className="h-3.5 w-3.5 text-cyan-400" />
+              Match Completed • Registration Closed
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-300">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+              Open for Registration
+            </span>
+          )}
           <span className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-xs font-semibold text-cyan-300">
             {tournament.game} • {tournament.mode}
           </span>
@@ -550,22 +557,32 @@ function PublicRegistrationContent() {
       <div
         role="tablist"
         aria-label="Tournament views"
-        className="grid grid-cols-1 gap-1.5 rounded-2xl border border-zinc-800 bg-zinc-950/90 p-1.5 sm:grid-cols-3"
+        className={`grid grid-cols-1 gap-1.5 rounded-2xl border border-zinc-800 bg-zinc-950/90 p-1.5 ${
+          hasSavedResults ? "sm:grid-cols-2" : "sm:grid-cols-3"
+        }`}
       >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "register"}
-          onClick={() => setActiveTab("register")}
-          className={`inline-flex items-center justify-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-bold transition-all sm:text-sm ${
-            activeTab === "register"
-              ? "bg-emerald-500 text-zinc-950 shadow-[0_0_20px_rgba(16,185,129,0.28)]"
-              : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
-          }`}
-        >
-          <Send className="h-3.5 w-3.5" />
-          <span>Register Squad</span>
-        </button>
+        {!hasSavedResults && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "register"}
+            onClick={() => setActiveTab("register")}
+            className={`inline-flex items-center justify-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-bold transition-all sm:text-sm ${
+              activeTab === "register"
+                ? "bg-emerald-500 text-zinc-950 shadow-[0_0_20px_rgba(16,185,129,0.28)]"
+                : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
+            }`}
+          >
+            <Send className="h-3.5 w-3.5" />
+            <span>
+              {tournament.mode.trim().toLowerCase() === "solo"
+                ? "Register Solo"
+                : tournament.mode.trim().toLowerCase() === "duo"
+                  ? "Register Duo"
+                  : "Register Squad"}
+            </span>
+          </button>
+        )}
 
         <button
           type="button"
@@ -585,10 +602,14 @@ function PublicRegistrationContent() {
         <button
           type="button"
           role="tab"
-          aria-selected={activeTab === "results"}
+          aria-selected={
+            activeTab === "results" ||
+            (hasSavedResults && activeTab === "register")
+          }
           onClick={() => setActiveTab("results")}
           className={`inline-flex items-center justify-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-bold transition-all sm:text-sm ${
-            activeTab === "results"
+            activeTab === "results" ||
+            (hasSavedResults && activeTab === "register")
               ? "bg-amber-400 text-zinc-950 shadow-[0_0_20px_rgba(251,191,36,0.28)]"
               : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
           }`}
@@ -598,7 +619,7 @@ function PublicRegistrationContent() {
         </button>
       </div>
 
-      {activeTab === "register" && (
+      {!hasSavedResults && activeTab === "register" && (
         <>
           {/* Confirmation Card or Registration Form */}
           {submittedTeamName ? (
@@ -1036,7 +1057,8 @@ function PublicRegistrationContent() {
         </section>
       )}
 
-      {activeTab === "results" && (
+      {(activeTab === "results" ||
+        (hasSavedResults && activeTab === "register")) && (
         <section className="space-y-5 rounded-2xl border border-zinc-800 bg-zinc-950/90 p-5 sm:p-7">
           <div className="flex flex-col gap-3 border-b border-zinc-800/80 pb-4 sm:flex-row sm:items-center sm:justify-between">
             <div>

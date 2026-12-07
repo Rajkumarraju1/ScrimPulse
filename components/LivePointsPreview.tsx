@@ -302,7 +302,7 @@ export function LivePointsPreview() {
               • Ranks 1–10
             </span>
             <Link
-              href={`/t/${activeTournament.id}`}
+              href="/tournaments"
               className="font-semibold text-cyan-300 transition-colors hover:text-cyan-200"
             >
               FF • BGMI &amp; more →
