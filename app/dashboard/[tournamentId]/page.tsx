@@ -45,6 +45,9 @@ import {
   XCircle,
 } from "lucide-react";
 import { Navbar } from "@/components/Navbar";
+import { PlanStatusBadge } from "@/components/PlanStatusBadge";
+import { UpgradeModal } from "@/components/UpgradeModal";
+import { useOrganizerSubscription } from "@/lib/subscription";
 import {
   computeOverallStandings,
   computeSingleMatchStandings,
@@ -77,6 +80,7 @@ function buildWhatsAppHref(rawNumber: string, message?: string): string {
 
 async function queryOrganizerDashboard(tournamentId: string): Promise<{
   unauthorized?: boolean;
+  userEmail?: string;
   tournament?: Tournament;
   teams?: Team[];
   matchScores?: MatchScore[];
@@ -125,6 +129,7 @@ async function queryOrganizerDashboard(tournamentId: string): Promise<{
   }
 
   return {
+    userEmail: user.email ?? "",
     tournament: typedTournament,
     teams: (teamsData ?? []) as Team[],
     matchScores: (matchScoresData ?? []) as MatchScore[],
@@ -148,6 +153,7 @@ function TournamentDashboardContent() {
   const requestedTab = searchParams.get("tab");
 
   const [tournament, setTournament] = useState<Tournament | null>(null);
+  const [organizerEmail, setOrganizerEmail] = useState("");
   const [teams, setTeams] = useState<Team[]>([]);
   const [matchScores, setMatchScores] = useState<MatchScore[]>([]);
   const [loading, setLoading] = useState(true);
@@ -184,7 +190,14 @@ function TournamentDashboardContent() {
   const [copiedPayoutTeamId, setCopiedPayoutTeamId] = useState<string | null>(
     null
   );
+  const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
+  const [upgradeReason, setUpgradeReason] = useState<string | null>(null);
+  const [upgradeDefaultPlan, setUpgradeDefaultPlan] = useState<"starter" | "pro">(
+    "pro"
+  );
   const pointsTableRef = useRef<HTMLDivElement | null>(null);
+
+  const subscription = useOrganizerSubscription(tournament?.organizer_id, true);
 
   const applyDashboardResult = useCallback(
     (result: Awaited<ReturnType<typeof queryOrganizerDashboard>>) => {
@@ -196,6 +209,7 @@ function TournamentDashboardContent() {
         setError(result.error);
       } else if (result.tournament) {
         setError(null);
+        setOrganizerEmail(result.userEmail ?? "");
         setTournament(result.tournament);
         setTeams(result.teams ?? []);
         setMatchScores(result.matchScores ?? []);
@@ -203,6 +217,38 @@ function TournamentDashboardContent() {
     },
     [router]
   );
+
+  // Sync tournament.is_pro when the organizer holds an active Scrims Pro plan
+  useEffect(() => {
+    if (
+      !tournament ||
+      tournament.is_pro ||
+      subscription.loading ||
+      subscription.effectivePlan !== "pro"
+    ) {
+      return;
+    }
+
+    let active = true;
+    async function syncProFlag() {
+      const { error: proError } = await supabase
+        .from("tournaments")
+        .update({ is_pro: true })
+        .eq("id", tournament!.id);
+      if (!proError && active) {
+        setTournament((prev) => (prev ? { ...prev, is_pro: true } : prev));
+      }
+    }
+    void syncProFlag();
+
+    return () => {
+      active = false;
+    };
+  }, [
+    tournament,
+    subscription.loading,
+    subscription.effectivePlan,
+  ]);
 
   useEffect(() => {
     if (!tournamentId) return;
@@ -424,6 +470,14 @@ function TournamentDashboardContent() {
 
   async function handleAddMatch() {
     if (!tournament) return;
+    if (!subscription.loading && !subscription.hasProFeatures) {
+      setUpgradeDefaultPlan("pro");
+      setUpgradeReason(
+        "Multi-match lobbies (+ Add Match) are included in Scrims Pro (₹399/mo). Upgrade via UPI to unlock multi-match standings, custom logos, and watermark-free PNG exports."
+      );
+      setUpgradeModalOpen(true);
+      return;
+    }
     const nextMatchCount = totalMatches + 1;
     setAddingMatch(true);
     setResultsError(null);
@@ -559,6 +613,15 @@ function TournamentDashboardContent() {
 
   async function handleLogoUpload(e: React.ChangeEvent<HTMLInputElement>) {
     if (!tournament) return;
+    if (!subscription.loading && !subscription.hasProFeatures) {
+      e.target.value = "";
+      setUpgradeDefaultPlan("pro");
+      setUpgradeReason(
+        "Custom tournament logos are included in Scrims Pro (₹399/mo). Upgrade via UPI to add your branding to exports."
+      );
+      setUpgradeModalOpen(true);
+      return;
+    }
     const file = e.target.files?.[0] ?? null;
     e.target.value = "";
     if (!file) return;
@@ -875,6 +938,16 @@ function TournamentDashboardContent() {
                   Registration Open
                 </span>
               )}
+              <PlanStatusBadge
+                effectivePlan={subscription.effectivePlan}
+                freeSecondsRemaining={subscription.freeSecondsRemaining}
+                loading={subscription.loading}
+                onUpgradeClick={() => {
+                  setUpgradeDefaultPlan("pro");
+                  setUpgradeReason(null);
+                  setUpgradeModalOpen(true);
+                }}
+              />
             </div>
 
             <h1 className="mt-3 text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
@@ -1354,6 +1427,11 @@ function TournamentDashboardContent() {
                   <Plus className="h-3.5 w-3.5" />
                 )}
                 <span>Add Match</span>
+                {!subscription.hasProFeatures && (
+                  <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-300">
+                    Pro
+                  </span>
+                )}
               </button>
             </div>
 
@@ -1624,30 +1702,47 @@ function TournamentDashboardContent() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <label className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-zinc-700/80 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-200 transition-colors hover:border-cyan-500/50 hover:text-cyan-300">
-                  {uploadingLogo ? (
-                    <>
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      <span>Uploading…</span>
-                    </>
-                  ) : (
-                    <>
-                      <Upload className="h-3.5 w-3.5" />
-                      <span>
-                        {tournament.custom_logo_url
-                          ? "Change Logo"
-                          : "Upload Custom Logo"}
-                      </span>
-                    </>
-                  )}
-                  <input
-                    type="file"
-                    accept="image/*"
-                    disabled={uploadingLogo}
-                    onChange={handleLogoUpload}
-                    className="sr-only"
-                  />
-                </label>
+                {!subscription.loading && !subscription.hasProFeatures ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUpgradeDefaultPlan("pro");
+                      setUpgradeReason(
+                        "Custom tournament logos are included in Scrims Pro (₹399/mo). Upgrade via UPI to replace the Scrims badge with your org logo."
+                      );
+                      setUpgradeModalOpen(true);
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-xs font-semibold text-amber-200 transition-colors hover:border-amber-400/60 hover:bg-amber-500/15"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>Upload Custom Logo (Pro)</span>
+                  </button>
+                ) : (
+                  <label className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-zinc-700/80 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-200 transition-colors hover:border-cyan-500/50 hover:text-cyan-300">
+                    {uploadingLogo ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <span>Uploading…</span>
+                      </>
+                    ) : (
+                      <>
+                        <Upload className="h-3.5 w-3.5" />
+                        <span>
+                          {tournament.custom_logo_url
+                            ? "Change Logo"
+                            : "Upload Custom Logo"}
+                        </span>
+                      </>
+                    )}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={uploadingLogo}
+                      onChange={handleLogoUpload}
+                      className="sr-only"
+                    />
+                  </label>
+                )}
 
                 {tournament.custom_logo_url && (
                   <button
@@ -1944,7 +2039,7 @@ function TournamentDashboardContent() {
                 </div>
 
                 {/* Conditional Free-Tier Footer */}
-                {!tournament.is_pro && (
+                {!(tournament.is_pro || subscription.hasProFeatures) && (
                   <div className="flex items-center justify-between border-t border-zinc-800/90 bg-zinc-950 px-8 py-3.5">
                     <span className="text-xs font-semibold tracking-wide text-zinc-400">
                       Powered by Scrims • scrims.site
@@ -2119,6 +2214,18 @@ function TournamentDashboardContent() {
           </div>
         </div>
       )}
+
+      <UpgradeModal
+        open={upgradeModalOpen}
+        onClose={() => setUpgradeModalOpen(false)}
+        userId={tournament.organizer_id}
+        userEmail={organizerEmail}
+        defaultPlan={upgradeDefaultPlan}
+        reasonMessage={upgradeReason}
+        onSubmitted={() => {
+          void subscription.reload();
+        }}
+      />
     </div>
   );
 }

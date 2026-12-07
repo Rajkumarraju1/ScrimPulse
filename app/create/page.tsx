@@ -27,6 +27,9 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { Navbar } from "@/components/Navbar";
+import { PlanStatusBadge } from "@/components/PlanStatusBadge";
+import { UpgradeModal } from "@/components/UpgradeModal";
+import { useOrganizerSubscription } from "@/lib/subscription";
 import {
   DEFAULT_PLACEMENT_POINTS,
   type GameOption,
@@ -79,6 +82,10 @@ export default function CreateTournamentPage() {
   const [tournamentActionError, setTournamentActionError] = useState<
     string | null
   >(null);
+  const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
+  const [upgradeReason, setUpgradeReason] = useState<string | null>(null);
+
+  const subscription = useOrganizerSubscription(user?.id, true);
 
   useEffect(() => {
     let active = true;
@@ -290,6 +297,14 @@ export default function CreateTournamentPage() {
     e.preventDefault();
     setFormError(null);
 
+    if (!subscription.loading && !subscription.hasActiveAccess) {
+      setUpgradeReason(
+        "Your 3-hour daily free trial has ended for today. Upgrade to Starter (₹99/mo) or Scrims Pro (₹399/mo) to create new tournaments."
+      );
+      setUpgradeModalOpen(true);
+      return;
+    }
+
     const trimmedTitle = title.trim();
     if (!trimmedTitle) {
       setFormError("Please enter a tournament title.");
@@ -370,6 +385,7 @@ export default function CreateTournamentPage() {
           placement_points: normalizedPlacementPoints,
           upi_id: parsedEntryFee > 0 ? trimmedUpiId : null,
           qr_code_url: parsedEntryFee > 0 ? uploadedQrUrl : null,
+          is_pro: subscription.effectivePlan === "pro",
         })
         .select("id")
         .single();
@@ -563,14 +579,25 @@ export default function CreateTournamentPage() {
                   {user.email}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={handleSignOut}
-                className="inline-flex items-center justify-center gap-1.5 self-start rounded-xl border border-zinc-700/80 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-300 transition-colors hover:border-zinc-600 hover:text-white sm:self-auto"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                <span>Sign Out</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <PlanStatusBadge
+                  effectivePlan={subscription.effectivePlan}
+                  freeSecondsRemaining={subscription.freeSecondsRemaining}
+                  loading={subscription.loading}
+                  onUpgradeClick={() => {
+                    setUpgradeReason(null);
+                    setUpgradeModalOpen(true);
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-700/80 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-300 transition-colors hover:border-zinc-600 hover:text-white"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>Sign Out</span>
+                </button>
+              </div>
             </div>
 
             {/* Organizer My Tournaments Section */}
@@ -1015,6 +1042,18 @@ export default function CreateTournamentPage() {
                 </button>
               </div>
             </form>
+
+            <UpgradeModal
+              open={upgradeModalOpen}
+              onClose={() => setUpgradeModalOpen(false)}
+              userId={user.id}
+              userEmail={user.email ?? ""}
+              defaultPlan="starter"
+              reasonMessage={upgradeReason}
+              onSubmitted={() => {
+                void subscription.reload();
+              }}
+            />
           </div>
         )}
       </main>
