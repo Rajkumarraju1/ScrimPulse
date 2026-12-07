@@ -22,42 +22,47 @@ import {
   ExternalLink,
   Gamepad2,
   Image as ImageIcon,
+  ImagePlus,
   IndianRupee,
   Link2,
   Loader2,
   Lock,
   MessageCircle,
+  Plus,
   RefreshCw,
+  RotateCcw,
   Save,
   ShieldCheck,
   Skull,
+  Sparkles,
   Table2,
   Trophy,
   Unlock,
+  Upload,
   Users,
   Wallet,
   X,
   XCircle,
 } from "lucide-react";
 import { Navbar } from "@/components/Navbar";
-import { supabase, type Team, type Tournament } from "@/lib/supabase";
+import {
+  computeOverallStandings,
+  computeSingleMatchStandings,
+  parseKillsValue,
+  parsePlacementValue,
+  resolveMatchScoreForTeam,
+  type ScoreOverrideInput,
+} from "@/lib/scoring";
+import {
+  type MatchScore,
+  supabase,
+  type Team,
+  type Tournament,
+} from "@/lib/supabase";
 
 type DashboardTab = "lobby" | "results";
 type StatusFilter = "all" | "pending" | "approved" | "rejected";
-
-interface ScoreInput {
-  placement: string;
-  kills: string;
-}
-
-interface ComputedStanding {
-  team: Team;
-  placement: number | null;
-  kills: number;
-  placePts: number;
-  killPts: number;
-  totalPts: number;
-}
+type MatchView = number | "overall";
 
 const RANKS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"] as const;
 
@@ -74,6 +79,7 @@ async function queryOrganizerDashboard(tournamentId: string): Promise<{
   unauthorized?: boolean;
   tournament?: Tournament;
   teams?: Team[];
+  matchScores?: MatchScore[];
   error?: string;
 }> {
   const {
@@ -100,11 +106,19 @@ async function queryOrganizerDashboard(tournamentId: string): Promise<{
     return { unauthorized: true };
   }
 
-  const { data: teamsData, error: teamsError } = await supabase
-    .from("teams")
-    .select("*")
-    .eq("tournament_id", tournamentId)
-    .order("created_at", { ascending: true });
+  const [{ data: teamsData, error: teamsError }, { data: matchScoresData }] =
+    await Promise.all([
+      supabase
+        .from("teams")
+        .select("*")
+        .eq("tournament_id", tournamentId)
+        .order("created_at", { ascending: true }),
+      supabase
+        .from("match_scores")
+        .select("*")
+        .eq("tournament_id", tournamentId)
+        .order("match_number", { ascending: true }),
+    ]);
 
   if (teamsError) {
     return { error: teamsError.message };
@@ -113,6 +127,7 @@ async function queryOrganizerDashboard(tournamentId: string): Promise<{
   return {
     tournament: typedTournament,
     teams: (teamsData ?? []) as Team[],
+    matchScores: (matchScoresData ?? []) as MatchScore[],
   };
 }
 
@@ -134,11 +149,13 @@ function TournamentDashboardContent() {
 
   const [tournament, setTournament] = useState<Tournament | null>(null);
   const [teams, setTeams] = useState<Team[]>([]);
+  const [matchScores, setMatchScores] = useState<MatchScore[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<DashboardTab>("lobby");
+  const [selectedMatchView, setSelectedMatchView] = useState<MatchView>(1);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [updatingTeamId, setUpdatingTeamId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -151,10 +168,13 @@ function TournamentDashboardContent() {
   } | null>(null);
 
   // Match results & points table export state
-  const [scoreOverrides, setScoreOverrides] = useState<
-    Record<string, ScoreInput>
+  const [scoreOverridesByMatch, setScoreOverridesByMatch] = useState<
+    Record<number, Record<string, ScoreOverrideInput>>
   >({});
   const [savingResults, setSavingResults] = useState(false);
+  const [addingMatch, setAddingMatch] = useState(false);
+  const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [logoError, setLogoError] = useState<string | null>(null);
   const [resultsError, setResultsError] = useState<string | null>(null);
   const [resultsSavedBanner, setResultsSavedBanner] = useState<string | null>(
     null
@@ -178,6 +198,7 @@ function TournamentDashboardContent() {
         setError(null);
         setTournament(result.tournament);
         setTeams(result.teams ?? []);
+        setMatchScores(result.matchScores ?? []);
       }
     },
     [router]
@@ -192,12 +213,17 @@ function TournamentDashboardContent() {
         const result = await queryOrganizerDashboard(tournamentId);
         if (!active) return;
         applyDashboardResult(result);
-        if (
-          result.tournament &&
-          (requestedTab === "results" ||
-            result.tournament.status === "completed")
-        ) {
-          setActiveTab("results");
+        if (result.tournament) {
+          const matchesCount = Math.max(1, result.tournament.total_matches ?? 1);
+          if (
+            requestedTab === "results" ||
+            result.tournament.status === "completed"
+          ) {
+            setActiveTab("results");
+            if (matchesCount > 1 && result.tournament.status === "completed") {
+              setSelectedMatchView("overall");
+            }
+          }
         }
       } catch (err) {
         if (!active) return;
@@ -234,7 +260,7 @@ function TournamentDashboardContent() {
     setResultsSavedBanner(null);
     try {
       const result = await queryOrganizerDashboard(tournamentId);
-      setScoreOverrides({});
+      setScoreOverridesByMatch({});
       applyDashboardResult(result);
     } catch (err) {
       setError(
@@ -272,68 +298,96 @@ function TournamentDashboardContent() {
     [teams]
   );
 
+  const totalMatches = useMemo(() => {
+    const fromTournament = tournament?.total_matches ?? 1;
+    const fromScores = matchScores.reduce(
+      (max, row) => Math.max(max, row.match_number),
+      1
+    );
+    return Math.max(1, fromTournament, fromScores);
+  }, [matchScores, tournament?.total_matches]);
+
+  const activeMatchNumber =
+    typeof selectedMatchView === "number" ? selectedMatchView : 1;
+
   const getScoreInput = useCallback(
-    (team: Team): ScoreInput => {
-      const override = scoreOverrides[team.id];
+    (team: Team, matchNumber: number): ScoreOverrideInput => {
+      const override = scoreOverridesByMatch[matchNumber]?.[team.id];
       if (override) return override;
+      const resolved = resolveMatchScoreForTeam(team, matchNumber, matchScores);
       return {
         placement:
-          team.placement !== null && team.placement !== undefined
-            ? String(team.placement)
-            : "",
-        kills: String(team.kills ?? 0),
+          resolved.placement !== null ? String(resolved.placement) : "",
+        kills: String(resolved.kills),
       };
     },
-    [scoreOverrides]
+    [matchScores, scoreOverridesByMatch]
   );
 
-  const standings = useMemo<ComputedStanding[]>(() => {
+  const standings = useMemo(() => {
     if (!tournament) return [];
+    return computeSingleMatchStandings(
+      approvedTeams,
+      tournament.placement_points,
+      tournament.kill_point,
+      activeMatchNumber,
+      matchScores,
+      scoreOverridesByMatch[activeMatchNumber]
+    );
+  }, [
+    activeMatchNumber,
+    approvedTeams,
+    matchScores,
+    scoreOverridesByMatch,
+    tournament,
+  ]);
 
-    const rows = approvedTeams.map((team) => {
-      const input = getScoreInput(team);
-      const trimmedPlacement = input.placement.trim();
-      const rawPlacement = trimmedPlacement
-        ? Number.parseInt(trimmedPlacement, 10)
-        : Number.NaN;
-      const placement =
-        !Number.isNaN(rawPlacement) && rawPlacement >= 1 && rawPlacement <= 25
-          ? rawPlacement
-          : null;
+  const overallStandings = useMemo(() => {
+    if (!tournament) return [];
+    return computeOverallStandings(
+      approvedTeams,
+      tournament.placement_points,
+      tournament.kill_point,
+      totalMatches,
+      matchScores,
+      scoreOverridesByMatch
+    );
+  }, [
+    approvedTeams,
+    matchScores,
+    scoreOverridesByMatch,
+    totalMatches,
+    tournament,
+  ]);
 
-      const rawKills = Number.parseInt(input.kills.trim() || "0", 10);
-      const kills = Number.isNaN(rawKills) ? 0 : Math.max(0, rawKills);
+  const hasAnySavedResults = useMemo(() => {
+    return (
+      matchScores.some(
+        (row) => row.placement !== null || (row.kills ?? 0) > 0
+      ) ||
+      approvedTeams.some(
+        (team) => team.placement !== null || (team.kills ?? 0) > 0
+      )
+    );
+  }, [approvedTeams, matchScores]);
 
-      const placePts =
-        placement !== null
-          ? Number(tournament.placement_points?.[String(placement)] ?? 0)
-          : 0;
-      const killPts = kills * tournament.kill_point;
-      const totalPts = placePts + killPts;
-
-      return {
-        team,
-        placement,
-        kills,
-        placePts,
-        killPts,
-        totalPts,
-      };
-    });
-
-    rows.sort((a, b) => {
-      if (b.totalPts !== a.totalPts) return b.totalPts - a.totalPts;
-      if (b.placePts !== a.placePts) return b.placePts - a.placePts;
-      if (b.kills !== a.kills) return b.kills - a.kills;
-      return a.team.team_name.localeCompare(b.team.team_name);
-    });
-
-    return rows;
-  }, [approvedTeams, getScoreInput, tournament]);
+  const payoutWinners = useMemo(() => {
+    if (totalMatches > 1 || selectedMatchView === "overall") {
+      return overallStandings.slice(0, 3).map((row) => ({
+        team: row.team,
+        totalPts: row.overallPts,
+      }));
+    }
+    return standings.slice(0, 3).map((row) => ({
+      team: row.team,
+      totalPts: row.totalPts,
+    }));
+  }, [overallStandings, selectedMatchView, standings, totalMatches]);
 
   function handleScoreChange(
     team: Team,
-    field: keyof ScoreInput,
+    matchNumber: number,
+    field: keyof ScoreOverrideInput,
     value: string
   ) {
     setResultsSavedBanner(null);
@@ -352,81 +406,131 @@ function TournamentDashboardContent() {
       }
     }
 
-    setScoreOverrides((prev) => {
-      const current = prev[team.id] ?? {
-        placement:
-          team.placement !== null && team.placement !== undefined
-            ? String(team.placement)
-            : "",
-        kills: String(team.kills ?? 0),
-      };
+    setScoreOverridesByMatch((prev) => {
+      const matchOverrides = prev[matchNumber] ?? {};
+      const current = matchOverrides[team.id] ?? getScoreInput(team, matchNumber);
       return {
         ...prev,
-        [team.id]: {
-          ...current,
-          [field]: sanitized,
+        [matchNumber]: {
+          ...matchOverrides,
+          [team.id]: {
+            ...current,
+            [field]: sanitized,
+          },
         },
       };
     });
   }
 
-  async function handleSaveMatchResults() {
-    if (approvedTeams.length === 0) return;
+  async function handleAddMatch() {
+    if (!tournament) return;
+    const nextMatchCount = totalMatches + 1;
+    setAddingMatch(true);
+    setResultsError(null);
+    setResultsSavedBanner(null);
 
+    try {
+      const { error: updateError } = await supabase
+        .from("tournaments")
+        .update({ total_matches: nextMatchCount })
+        .eq("id", tournament.id);
+
+      if (updateError) {
+        setResultsError(updateError.message);
+        return;
+      }
+
+      setTournament((prev) =>
+        prev ? { ...prev, total_matches: nextMatchCount } : prev
+      );
+      setSelectedMatchView(nextMatchCount);
+    } catch (err) {
+      setResultsError(
+        err instanceof Error ? err.message : "Failed to add a new match."
+      );
+    } finally {
+      setAddingMatch(false);
+    }
+  }
+
+  async function handleSaveMatchResults() {
+    if (!tournament || approvedTeams.length === 0) return;
+    if (typeof selectedMatchView !== "number") return;
+
+    const matchNumber = selectedMatchView;
     setSavingResults(true);
     setResultsError(null);
     setResultsSavedBanner(null);
 
     try {
       const updates = approvedTeams.map((team) => {
-        const input = getScoreInput(team);
-        const trimmedPlacement = input.placement.trim();
-        const rawPlacement = trimmedPlacement
-          ? Number.parseInt(trimmedPlacement, 10)
-          : Number.NaN;
-        const placement =
-          !Number.isNaN(rawPlacement) && rawPlacement >= 1 && rawPlacement <= 25
-            ? rawPlacement
-            : null;
-        const rawKills = Number.parseInt(input.kills.trim() || "0", 10);
-        const kills = Number.isNaN(rawKills) ? 0 : Math.max(0, rawKills);
+        const input = getScoreInput(team, matchNumber);
+        const placement = parsePlacementValue(input.placement);
+        const kills = parseKillsValue(input.kills);
 
         return {
-          teamId: team.id,
+          tournament_id: tournament.id,
+          team_id: team.id,
+          match_number: matchNumber,
           placement,
           kills,
         };
       });
 
-      const responses = await Promise.all(
-        updates.map((u) =>
-          supabase
-            .from("teams")
-            .update({ placement: u.placement, kills: u.kills })
-            .eq("id", u.teamId)
-        )
-      );
+      const { data: upsertedRows, error: upsertError } = await supabase
+        .from("match_scores")
+        .upsert(updates, {
+          onConflict: "tournament_id,team_id,match_number",
+        })
+        .select("*");
 
-      const failed = responses.find((res) => res.error);
-      if (failed?.error) {
-        setResultsError(failed.error.message);
+      if (upsertError) {
+        setResultsError(upsertError.message);
         return;
       }
 
-      const updateMap = new Map(updates.map((u) => [u.teamId, u]));
-      setTeams((prev) =>
-        prev.map((team) => {
-          const updated = updateMap.get(team.id);
-          return updated
-            ? { ...team, placement: updated.placement, kills: updated.kills }
-            : team;
-        })
-      );
+      // Backward compatibility: keep public.teams placement/kills synced for Match 1
+      if (matchNumber === 1) {
+        const legacyResponses = await Promise.all(
+          updates.map((u) =>
+            supabase
+              .from("teams")
+              .update({ placement: u.placement, kills: u.kills })
+              .eq("id", u.team_id)
+          )
+        );
+        const legacyFailed = legacyResponses.find((res) => res.error);
+        if (legacyFailed?.error) {
+          setResultsError(legacyFailed.error.message);
+          return;
+        }
+
+        const updateMap = new Map(updates.map((u) => [u.team_id, u]));
+        setTeams((prev) =>
+          prev.map((team) => {
+            const updated = updateMap.get(team.id);
+            return updated
+              ? { ...team, placement: updated.placement, kills: updated.kills }
+              : team;
+          })
+        );
+      }
+
+      const savedRows = (upsertedRows ?? []) as MatchScore[];
+      setMatchScores((prev) => {
+        const remaining = prev.filter((r) => r.match_number !== matchNumber);
+        return [...remaining, ...savedRows];
+      });
+      setScoreOverridesByMatch((prev) => {
+        const next = { ...prev };
+        delete next[matchNumber];
+        return next;
+      });
 
       const hasScores = updates.some(
         (u) => u.placement !== null || u.kills > 0
       );
-      if (hasScores && tournament && tournament.status !== "completed") {
+      if (hasScores && tournament.status !== "completed") {
         const { error: statusError } = await supabase
           .from("tournaments")
           .update({ status: "completed" })
@@ -440,7 +544,7 @@ function TournamentDashboardContent() {
       }
 
       setResultsSavedBanner(
-        `Saved match results for ${updates.length} approved team${
+        `Saved Match ${matchNumber} results for ${updates.length} approved team${
           updates.length === 1 ? "" : "s"
         }.`
       );
@@ -450,6 +554,93 @@ function TournamentDashboardContent() {
       );
     } finally {
       setSavingResults(false);
+    }
+  }
+
+  async function handleLogoUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    if (!tournament) return;
+    const file = e.target.files?.[0] ?? null;
+    e.target.value = "";
+    if (!file) return;
+
+    setLogoError(null);
+    if (!file.type.startsWith("image/")) {
+      setLogoError("Please select a valid image file (PNG, JPG, WEBP, SVG).");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setLogoError("Logo image must be 5 MB or smaller.");
+      return;
+    }
+
+    setUploadingLogo(true);
+    try {
+      const fileExt = file.name.split(".").pop()?.toLowerCase() || "png";
+      const filePath = `${tournament.organizer_id}/${tournament.id}-${Date.now()}.${fileExt}`;
+
+      const { error: uploadError } = await supabase.storage
+        .from("tournament-logos")
+        .upload(filePath, file, {
+          cacheControl: "3600",
+          upsert: false,
+        });
+
+      if (uploadError) {
+        setLogoError(`Failed to upload logo: ${uploadError.message}`);
+        return;
+      }
+
+      const { data: urlData } = supabase.storage
+        .from("tournament-logos")
+        .getPublicUrl(filePath);
+
+      const publicLogoUrl = urlData.publicUrl;
+      const { error: updateError } = await supabase
+        .from("tournaments")
+        .update({ custom_logo_url: publicLogoUrl })
+        .eq("id", tournament.id);
+
+      if (updateError) {
+        setLogoError(updateError.message);
+        return;
+      }
+
+      setTournament((prev) =>
+        prev ? { ...prev, custom_logo_url: publicLogoUrl } : prev
+      );
+    } catch (err) {
+      setLogoError(
+        err instanceof Error ? err.message : "Failed to upload custom logo."
+      );
+    } finally {
+      setUploadingLogo(false);
+    }
+  }
+
+  async function handleResetCustomLogo() {
+    if (!tournament) return;
+    setLogoError(null);
+    setUploadingLogo(true);
+    try {
+      const { error: updateError } = await supabase
+        .from("tournaments")
+        .update({ custom_logo_url: null })
+        .eq("id", tournament.id);
+
+      if (updateError) {
+        setLogoError(updateError.message);
+        return;
+      }
+
+      setTournament((prev) =>
+        prev ? { ...prev, custom_logo_url: null } : prev
+      );
+    } catch (err) {
+      setLogoError(
+        err instanceof Error ? err.message : "Failed to reset custom logo."
+      );
+    } finally {
+      setUploadingLogo(false);
     }
   }
 
@@ -483,14 +674,26 @@ function TournamentDashboardContent() {
       const slug =
         tournament.title.toLowerCase().replace(/[^a-z0-9]+/g, "-") ||
         "scrims";
+      const fileSuffix =
+        selectedMatchView === "overall"
+          ? "overall-points-table"
+          : totalMatches > 1
+            ? `match-${selectedMatchView}-points-table`
+            : "points-table";
       const link = document.createElement("a");
-      link.download = `${slug}-points-table.png`;
+      link.download = `${slug}-${fileSuffix}.png`;
       link.href = dataUrl;
       link.click();
 
-      const hasScores = standings.some(
-        (row) => row.placement !== null || row.kills > 0
-      );
+      const hasScores =
+        selectedMatchView === "overall"
+          ? overallStandings.some(
+              (row) => row.matchesPlayed > 0 || row.totalKills > 0
+            )
+          : standings.some(
+              (row) => row.placement !== null || row.kills > 0
+            );
+
       if (hasScores && tournament.status !== "completed") {
         const { error: statusError } = await supabase
           .from("tournaments")
@@ -1113,155 +1316,357 @@ function TournamentDashboardContent() {
         </>
       ) : (
         <div className="space-y-6">
-          {/* Match Score Input & Live Auto-Calculator */}
-          <section className="rounded-2xl border border-zinc-800 bg-zinc-950/90 p-5 sm:p-6">
-            <div className="flex flex-col gap-3 border-b border-zinc-800/80 pb-4 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <h2 className="text-lg font-bold text-white">
-                  Match Score Input &amp; Live Standings
-                </h2>
-                <p className="text-xs text-zinc-400">
-                  Enter Rank (1–25) and Kills for each approved squad. Standings
-                  auto-sort live.
-                </p>
-              </div>
+          {/* Multi-Match Selector & Overall Standings Pills */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-800 bg-zinc-950/90 p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              {Array.from({ length: totalMatches }, (_, idx) => idx + 1).map(
+                (matchNum) => {
+                  const isSelected = selectedMatchView === matchNum;
+                  return (
+                    <button
+                      key={`match-pill-${matchNum}`}
+                      type="button"
+                      onClick={() => {
+                        setSelectedMatchView(matchNum);
+                        setResultsSavedBanner(null);
+                      }}
+                      className={`rounded-xl border px-3.5 py-2 text-xs font-bold transition-all ${
+                        isSelected
+                          ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-300 shadow-[0_0_14px_rgba(16,185,129,0.2)]"
+                          : "border-zinc-800 bg-zinc-900/60 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+                      }`}
+                    >
+                      Match {matchNum}
+                    </button>
+                  );
+                }
+              )}
 
               <button
                 type="button"
-                onClick={handleSaveMatchResults}
-                disabled={savingResults || approvedTeams.length === 0}
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-bold text-zinc-950 shadow-[0_0_24px_rgba(16,185,129,0.3)] transition-all hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-45"
+                onClick={handleAddMatch}
+                disabled={addingMatch}
+                className="inline-flex items-center gap-1 rounded-xl border border-dashed border-zinc-700 bg-zinc-900/40 px-3 py-2 text-xs font-semibold text-zinc-300 transition-colors hover:border-emerald-500/50 hover:text-emerald-300 disabled:opacity-50"
               >
-                {savingResults ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Saving Results…</span>
-                  </>
+                {addingMatch ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
-                  <>
-                    <Save className="h-4 w-4" />
-                    <span>Save Match Results</span>
-                  </>
+                  <Plus className="h-3.5 w-3.5" />
                 )}
+                <span>Add Match</span>
               </button>
             </div>
 
-            {resultsError && (
-              <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-300">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{resultsError}</span>
-              </div>
-            )}
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedMatchView("overall");
+                setResultsSavedBanner(null);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition-all ${
+                selectedMatchView === "overall"
+                  ? "border-cyan-400/60 bg-cyan-400/15 text-cyan-300 shadow-[0_0_16px_rgba(34,211,238,0.22)]"
+                  : "border-zinc-800 bg-zinc-900/60 text-zinc-300 hover:border-cyan-500/40 hover:text-cyan-300"
+              }`}
+            >
+              <Trophy className="h-3.5 w-3.5" />
+              <span>Overall Standings</span>
+            </button>
+          </div>
 
-            {resultsSavedBanner && (
-              <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-300">
-                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{resultsSavedBanner}</span>
+          {/* Match Score Input OR Overall Standings Summary */}
+          {selectedMatchView === "overall" ? (
+            <section className="rounded-2xl border border-zinc-800 bg-zinc-950/90 p-5 sm:p-6">
+              <div className="flex flex-col gap-2 border-b border-zinc-800/80 pb-4 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h2 className="text-lg font-bold text-white">
+                    Overall Standings ({totalMatches}{" "}
+                    {totalMatches === 1 ? "Match" : "Matches"})
+                  </h2>
+                  <p className="text-xs text-zinc-400">
+                    Aggregated across Match 1 through Match {totalMatches}. Select
+                    any Match pill above to edit scores.
+                  </p>
+                </div>
+                <span className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-1 font-mono text-xs font-semibold text-cyan-300">
+                  {overallStandings.length} Approved Teams
+                </span>
               </div>
-            )}
 
-            {standings.length === 0 ? (
-              <div className="mt-5 flex flex-col items-center justify-center rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/30 px-6 py-12 text-center">
-                <Trophy className="h-8 w-8 text-zinc-600" />
-                <p className="mt-3 text-sm font-semibold text-zinc-300">
-                  No approved teams yet
-                </p>
-                <p className="mt-1 max-w-sm text-xs text-zinc-500">
-                  Approve teams in the &ldquo;Lobby &amp; Registrations&rdquo;
-                  tab first to enter match placements and kills.
-                </p>
-              </div>
-            ) : (
-              <div className="mt-5 space-y-2.5">
-                {standings.map((row, index) => {
-                  const input = getScoreInput(row.team);
-                  const liveRank = index + 1;
-                  return (
-                    <div
-                      key={row.team.id}
-                      className="grid grid-cols-1 gap-3 rounded-xl border border-zinc-800/90 bg-zinc-900/50 p-3.5 sm:grid-cols-12 sm:items-center"
-                    >
-                      <div className="flex items-center gap-3 sm:col-span-4">
-                        <span
-                          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg font-mono text-xs font-extrabold ${
-                            liveRank === 1
-                              ? "border border-amber-400/50 bg-amber-500/20 text-amber-300"
-                              : liveRank === 2
-                                ? "border border-zinc-300/40 bg-zinc-300/15 text-zinc-200"
-                                : liveRank === 3
-                                  ? "border border-orange-400/40 bg-orange-500/15 text-orange-300"
-                                  : "border border-zinc-800 bg-zinc-950 text-zinc-400"
-                          }`}
-                        >
-                          #{liveRank}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-bold text-white">
+              {overallStandings.length === 0 ? (
+                <div className="mt-5 flex flex-col items-center justify-center rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/30 px-6 py-12 text-center">
+                  <Trophy className="h-8 w-8 text-zinc-600" />
+                  <p className="mt-3 text-sm font-semibold text-zinc-300">
+                    No approved teams yet
+                  </p>
+                </div>
+              ) : (
+                <div className="mt-4 overflow-x-auto rounded-xl border border-zinc-800 bg-zinc-900/40">
+                  <table className="w-full min-w-[520px] border-collapse text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-zinc-800 text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                        <th className="py-3 pl-4">#</th>
+                        <th className="py-3">Team Name</th>
+                        <th className="py-3 text-right">Matches</th>
+                        <th className="py-3 text-right">Kills</th>
+                        <th className="py-3 text-right">Place Pts</th>
+                        <th className="py-3 pr-4 text-right text-emerald-400">
+                          Overall Pts
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-800/70">
+                      {overallStandings.map((row, idx) => (
+                        <tr key={row.team.id} className="hover:bg-zinc-900/60">
+                          <td className="py-2.5 pl-4 font-mono font-bold text-zinc-300">
+                            #{idx + 1}
+                          </td>
+                          <td className="py-2.5 font-semibold text-white">
                             {row.team.team_name}
-                          </p>
-                          <p className="font-mono text-[11px] text-zinc-500">
-                            Place: {row.placePts} • Kill: {row.killPts}
-                          </p>
+                          </td>
+                          <td className="py-2.5 text-right font-mono text-zinc-400">
+                            {row.matchesPlayed}
+                          </td>
+                          <td className="py-2.5 text-right font-mono font-bold text-cyan-300">
+                            {row.totalKills}
+                          </td>
+                          <td className="py-2.5 text-right font-mono text-zinc-300">
+                            {row.totalPlacePts}
+                          </td>
+                          <td className="py-2.5 pr-4 text-right font-mono text-sm font-black text-emerald-400">
+                            {row.overallPts}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          ) : (
+            <section className="rounded-2xl border border-zinc-800 bg-zinc-950/90 p-5 sm:p-6">
+              <div className="flex flex-col gap-3 border-b border-zinc-800/80 pb-4 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h2 className="text-lg font-bold text-white">
+                    Match {activeMatchNumber} Score Input &amp; Live Standings
+                  </h2>
+                  <p className="text-xs text-zinc-400">
+                    Enter Rank (1–25) and Kills for Match {activeMatchNumber}.
+                    Standings auto-sort live.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleSaveMatchResults}
+                  disabled={savingResults || approvedTeams.length === 0}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-bold text-zinc-950 shadow-[0_0_24px_rgba(16,185,129,0.3)] transition-all hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  {savingResults ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span>Saving Match {activeMatchNumber}…</span>
+                    </>
+                  ) : (
+                    <>
+                      <Save className="h-4 w-4" />
+                      <span>Save Match Results</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {resultsError && (
+                <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-300">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{resultsError}</span>
+                </div>
+              )}
+
+              {resultsSavedBanner && (
+                <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-300">
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{resultsSavedBanner}</span>
+                </div>
+              )}
+
+              {standings.length === 0 ? (
+                <div className="mt-5 flex flex-col items-center justify-center rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/30 px-6 py-12 text-center">
+                  <Trophy className="h-8 w-8 text-zinc-600" />
+                  <p className="mt-3 text-sm font-semibold text-zinc-300">
+                    No approved teams yet
+                  </p>
+                  <p className="mt-1 max-w-sm text-xs text-zinc-500">
+                    Approve teams in the &ldquo;Lobby &amp; Registrations&rdquo;
+                    tab first to enter match placements and kills.
+                  </p>
+                </div>
+              ) : (
+                <div className="mt-5 space-y-2.5">
+                  {standings.map((row, index) => {
+                    const input = getScoreInput(row.team, activeMatchNumber);
+                    const liveRank = index + 1;
+                    return (
+                      <div
+                        key={row.team.id}
+                        className="grid grid-cols-1 gap-3 rounded-xl border border-zinc-800/90 bg-zinc-900/50 p-3.5 sm:grid-cols-12 sm:items-center"
+                      >
+                        <div className="flex items-center gap-3 sm:col-span-4">
+                          <span
+                            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg font-mono text-xs font-extrabold ${
+                              liveRank === 1
+                                ? "border border-amber-400/50 bg-amber-500/20 text-amber-300"
+                                : liveRank === 2
+                                  ? "border border-zinc-300/40 bg-zinc-300/15 text-zinc-200"
+                                  : liveRank === 3
+                                    ? "border border-orange-400/40 bg-orange-500/15 text-orange-300"
+                                    : "border border-zinc-800 bg-zinc-950 text-zinc-400"
+                            }`}
+                          >
+                            #{liveRank}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-bold text-white">
+                              {row.team.team_name}
+                            </p>
+                            <p className="font-mono text-[11px] text-zinc-500">
+                              Place: {row.placePts} • Kill: {row.killPts}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2.5 sm:col-span-5">
+                          <label className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 focus-within:border-emerald-500">
+                            <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                              Rank
+                            </span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={25}
+                              step={1}
+                              placeholder="—"
+                              aria-label={`Rank for ${row.team.team_name} in Match ${activeMatchNumber}`}
+                              value={input.placement}
+                              onChange={(e) =>
+                                handleScoreChange(
+                                  row.team,
+                                  activeMatchNumber,
+                                  "placement",
+                                  e.target.value
+                                )
+                              }
+                              className="w-14 bg-transparent text-right font-mono text-sm font-bold text-white placeholder-zinc-600 focus:outline-none"
+                            />
+                          </label>
+
+                          <label className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 focus-within:border-cyan-500">
+                            <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                              Kills
+                            </span>
+                            <input
+                              type="number"
+                              min={0}
+                              step={1}
+                              aria-label={`Kills for ${row.team.team_name} in Match ${activeMatchNumber}`}
+                              value={input.kills}
+                              onChange={(e) =>
+                                handleScoreChange(
+                                  row.team,
+                                  activeMatchNumber,
+                                  "kills",
+                                  e.target.value
+                                )
+                              }
+                              className="w-14 bg-transparent text-right font-mono text-sm font-bold text-cyan-300 focus:outline-none"
+                            />
+                          </label>
+                        </div>
+
+                        <div className="flex items-center justify-between rounded-lg border border-zinc-800/80 bg-zinc-950/70 px-3 py-2 sm:col-span-3 sm:justify-end sm:gap-3">
+                          <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                            Total
+                          </span>
+                          <span className="font-mono text-base font-extrabold text-emerald-400">
+                            {row.totalPts} pts
+                          </span>
                         </div>
                       </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
 
-                      <div className="grid grid-cols-2 gap-2.5 sm:col-span-5">
-                        <label className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 focus-within:border-emerald-500">
-                          <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                            Rank
-                          </span>
-                          <input
-                            type="number"
-                            min={1}
-                            max={25}
-                            step={1}
-                            placeholder="—"
-                            aria-label={`Rank for ${row.team.team_name}`}
-                            value={input.placement}
-                            onChange={(e) =>
-                              handleScoreChange(
-                                row.team,
-                                "placement",
-                                e.target.value
-                              )
-                            }
-                            className="w-14 bg-transparent text-right font-mono text-sm font-bold text-white placeholder-zinc-600 focus:outline-none"
-                          />
-                        </label>
+          {/* Custom Branding Card */}
+          <section className="rounded-2xl border border-zinc-800 bg-zinc-950/90 p-5 sm:p-6">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-400">
+                  <ImagePlus className="h-5 w-5" />
+                </span>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-base font-bold text-white">
+                      Custom Clan / Tournament Logo
+                    </h2>
+                    <span className="inline-flex items-center gap-1 rounded-md border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-cyan-300">
+                      <Sparkles className="h-3 w-3" />
+                      {tournament.is_pro ? "Pro Active" : "Trial Preview"}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-xs text-zinc-400">
+                    Replaces the default Scrims badge at the top-left of your
+                    exported PNG points table.
+                  </p>
+                </div>
+              </div>
 
-                        <label className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 focus-within:border-cyan-500">
-                          <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                            Kills
-                          </span>
-                          <input
-                            type="number"
-                            min={0}
-                            step={1}
-                            aria-label={`Kills for ${row.team.team_name}`}
-                            value={input.kills}
-                            onChange={(e) =>
-                              handleScoreChange(
-                                row.team,
-                                "kills",
-                                e.target.value
-                              )
-                            }
-                            className="w-14 bg-transparent text-right font-mono text-sm font-bold text-cyan-300 focus:outline-none"
-                          />
-                        </label>
-                      </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-zinc-700/80 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-200 transition-colors hover:border-cyan-500/50 hover:text-cyan-300">
+                  {uploadingLogo ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>Uploading…</span>
+                    </>
+                  ) : (
+                    <>
+                      <Upload className="h-3.5 w-3.5" />
+                      <span>
+                        {tournament.custom_logo_url
+                          ? "Change Logo"
+                          : "Upload Custom Logo"}
+                      </span>
+                    </>
+                  )}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    disabled={uploadingLogo}
+                    onChange={handleLogoUpload}
+                    className="sr-only"
+                  />
+                </label>
 
-                      <div className="flex items-center justify-between rounded-lg border border-zinc-800/80 bg-zinc-950/70 px-3 py-2 sm:col-span-3 sm:justify-end sm:gap-3">
-                        <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                          Total
-                        </span>
-                        <span className="font-mono text-base font-extrabold text-emerald-400">
-                          {row.totalPts} pts
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
+                {tournament.custom_logo_url && (
+                  <button
+                    type="button"
+                    onClick={handleResetCustomLogo}
+                    disabled={uploadingLogo}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900/70 px-3 py-2 text-xs font-semibold text-zinc-400 transition-colors hover:text-rose-300 disabled:opacity-50"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>Reset</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {logoError && (
+              <div className="mt-3 flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{logoError}</span>
               </div>
             )}
           </section>
@@ -1282,7 +1687,7 @@ function TournamentDashboardContent() {
               <button
                 type="button"
                 onClick={handleDownloadPointsTable}
-                disabled={exportingPng || standings.length === 0}
+                disabled={exportingPng || approvedTeams.length === 0}
                 className="inline-flex items-center justify-center gap-2 rounded-xl bg-cyan-400 px-4 py-2.5 text-sm font-bold text-zinc-950 shadow-[0_0_24px_rgba(34,211,238,0.3)] transition-all hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-45"
               >
                 {exportingPng ? (
@@ -1313,24 +1718,42 @@ function TournamentDashboardContent() {
                 <div className="relative border-b border-zinc-800/90 bg-[radial-gradient(ellipse_at_top_right,rgba(16,185,129,0.18),rgba(6,182,212,0.06)_45%,transparent_75%)] px-8 py-6">
                   <div className="flex items-start justify-between gap-6">
                     <div>
-                      <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src="/logo-mark.png"
-                          alt="Scrims"
-                          className="h-5 w-5 rounded object-cover"
-                        />
-                        <span className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-emerald-300">
-                          Scrims
-                        </span>
-                      </div>
+                      {tournament.custom_logo_url ? (
+                        <div className="inline-flex items-center">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={tournament.custom_logo_url}
+                            alt={tournament.title}
+                            crossOrigin="anonymous"
+                            className="h-12 w-auto max-w-[200px] rounded-xl border border-zinc-700/80 bg-zinc-950/70 object-contain p-1"
+                          />
+                        </div>
+                      ) : (
+                        <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src="/logo-mark.png"
+                            alt="Scrims"
+                            className="h-5 w-5 rounded object-cover"
+                          />
+                          <span className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-emerald-300">
+                            Scrims
+                          </span>
+                        </div>
+                      )}
 
                       <h3 className="mt-3 text-3xl font-black uppercase tracking-tight text-white">
                         {tournament.title}
                       </h3>
                       <p className="mt-1 text-sm font-semibold tracking-wide text-cyan-300">
-                        {tournament.game} • {tournament.mode} • Official Points
-                        Table
+                        {tournament.game} • {tournament.mode} •{" "}
+                        {selectedMatchView === "overall"
+                          ? `Overall Standings (${totalMatches} ${
+                              totalMatches === 1 ? "Match" : "Matches"
+                            })`
+                          : totalMatches > 1
+                            ? `Match ${selectedMatchView} Points Table`
+                            : "Official Points Table"}
                       </p>
                     </div>
 
@@ -1356,87 +1779,168 @@ function TournamentDashboardContent() {
 
                 {/* Standings Table */}
                 <div className="px-8 py-6">
-                  <table className="w-full border-collapse text-left">
-                    <thead>
-                      <tr className="border-b border-zinc-800 text-[11px] font-bold uppercase tracking-[0.15em] text-zinc-400">
-                        <th className="w-20 py-3 pl-4">#</th>
-                        <th className="py-3">Team Name</th>
-                        <th className="w-28 py-3 text-right">Kills</th>
-                        <th className="w-32 py-3 text-right">Place Pts</th>
-                        <th className="w-36 py-3 pr-4 text-right text-emerald-400">
-                          Total Pts
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-zinc-800/70">
-                      {standings.length === 0 ? (
-                        <tr>
-                          <td
-                            colSpan={5}
-                            className="py-10 text-center text-sm text-zinc-500"
-                          >
-                            Approve teams to generate the points table.
-                          </td>
+                  {selectedMatchView === "overall" ? (
+                    <table className="w-full border-collapse text-left">
+                      <thead>
+                        <tr className="border-b border-zinc-800 text-[11px] font-bold uppercase tracking-[0.15em] text-zinc-400">
+                          <th className="w-16 py-3 pl-4">#</th>
+                          <th className="py-3">Team Name</th>
+                          <th className="w-24 py-3 text-right">Matches</th>
+                          <th className="w-24 py-3 text-right">Kills</th>
+                          <th className="w-28 py-3 text-right">Place Pts</th>
+                          <th className="w-36 py-3 pr-4 text-right text-emerald-400">
+                            Overall Pts
+                          </th>
                         </tr>
-                      ) : (
-                        standings.map((row, index) => {
-                          const rank = index + 1;
-                          const rowHighlight =
-                            rank === 1
-                              ? "bg-gradient-to-r from-amber-500/20 via-amber-500/10 to-transparent border-l-4 border-l-amber-400"
-                              : rank === 2
-                                ? "bg-gradient-to-r from-zinc-300/15 via-zinc-300/5 to-transparent border-l-4 border-l-zinc-300"
-                                : rank === 3
-                                  ? "bg-gradient-to-r from-orange-500/18 via-orange-500/5 to-transparent border-l-4 border-l-orange-400"
-                                  : index % 2 === 0
-                                    ? "bg-zinc-950"
-                                    : "bg-zinc-900/40";
+                      </thead>
+                      <tbody className="divide-y divide-zinc-800/70">
+                        {overallStandings.length === 0 ? (
+                          <tr>
+                            <td
+                              colSpan={6}
+                              className="py-10 text-center text-sm text-zinc-500"
+                            >
+                              Approve teams to generate overall standings.
+                            </td>
+                          </tr>
+                        ) : (
+                          overallStandings.map((row, index) => {
+                            const rank = index + 1;
+                            const rowHighlight =
+                              rank === 1
+                                ? "bg-gradient-to-r from-amber-500/20 via-amber-500/10 to-transparent border-l-4 border-l-amber-400"
+                                : rank === 2
+                                  ? "bg-gradient-to-r from-zinc-300/15 via-zinc-300/5 to-transparent border-l-4 border-l-zinc-300"
+                                  : rank === 3
+                                    ? "bg-gradient-to-r from-orange-500/18 via-orange-500/5 to-transparent border-l-4 border-l-orange-400"
+                                    : index % 2 === 0
+                                      ? "bg-zinc-950"
+                                      : "bg-zinc-900/40";
 
-                          const rankBadgeClass =
-                            rank === 1
-                              ? "bg-amber-400 text-zinc-950"
-                              : rank === 2
-                                ? "bg-zinc-200 text-zinc-950"
-                                : rank === 3
-                                  ? "bg-orange-400 text-zinc-950"
-                                  : "bg-zinc-800 text-zinc-300";
+                            const rankBadgeClass =
+                              rank === 1
+                                ? "bg-amber-400 text-zinc-950"
+                                : rank === 2
+                                  ? "bg-zinc-200 text-zinc-950"
+                                  : rank === 3
+                                    ? "bg-orange-400 text-zinc-950"
+                                    : "bg-zinc-800 text-zinc-300";
 
-                          return (
-                            <tr key={row.team.id} className={rowHighlight}>
-                              <td className="py-3.5 pl-4">
-                                <span
-                                  className={`inline-flex h-7 w-7 items-center justify-center rounded-lg font-mono text-xs font-black ${rankBadgeClass}`}
-                                >
-                                  {rank}
-                                </span>
-                              </td>
-                              <td className="py-3.5">
-                                <div className="flex items-center gap-2.5">
+                            return (
+                              <tr key={row.team.id} className={rowHighlight}>
+                                <td className="py-3.5 pl-4">
+                                  <span
+                                    className={`inline-flex h-7 w-7 items-center justify-center rounded-lg font-mono text-xs font-black ${rankBadgeClass}`}
+                                  >
+                                    {rank}
+                                  </span>
+                                </td>
+                                <td className="py-3.5">
                                   <span className="text-base font-extrabold tracking-tight text-white">
                                     {row.team.team_name}
                                   </span>
-                                  {row.placement === 1 && (
-                                    <span className="rounded border border-amber-400/40 bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-amber-300">
-                                      #1 WWCD
+                                </td>
+                                <td className="py-3.5 text-right font-mono text-base font-bold text-zinc-400">
+                                  {row.matchesPlayed}
+                                </td>
+                                <td className="py-3.5 text-right font-mono text-base font-bold text-cyan-300">
+                                  {row.totalKills}
+                                </td>
+                                <td className="py-3.5 text-right font-mono text-base font-bold text-zinc-300">
+                                  {row.totalPlacePts}
+                                </td>
+                                <td className="py-3.5 pr-4 text-right font-mono text-lg font-black text-emerald-400">
+                                  {row.overallPts}
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  ) : (
+                    <table className="w-full border-collapse text-left">
+                      <thead>
+                        <tr className="border-b border-zinc-800 text-[11px] font-bold uppercase tracking-[0.15em] text-zinc-400">
+                          <th className="w-20 py-3 pl-4">#</th>
+                          <th className="py-3">Team Name</th>
+                          <th className="w-28 py-3 text-right">Kills</th>
+                          <th className="w-32 py-3 text-right">Place Pts</th>
+                          <th className="w-36 py-3 pr-4 text-right text-emerald-400">
+                            Total Pts
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-zinc-800/70">
+                        {standings.length === 0 ? (
+                          <tr>
+                            <td
+                              colSpan={5}
+                              className="py-10 text-center text-sm text-zinc-500"
+                            >
+                              Approve teams to generate the points table.
+                            </td>
+                          </tr>
+                        ) : (
+                          standings.map((row, index) => {
+                            const rank = index + 1;
+                            const rowHighlight =
+                              rank === 1
+                                ? "bg-gradient-to-r from-amber-500/20 via-amber-500/10 to-transparent border-l-4 border-l-amber-400"
+                                : rank === 2
+                                  ? "bg-gradient-to-r from-zinc-300/15 via-zinc-300/5 to-transparent border-l-4 border-l-zinc-300"
+                                  : rank === 3
+                                    ? "bg-gradient-to-r from-orange-500/18 via-orange-500/5 to-transparent border-l-4 border-l-orange-400"
+                                    : index % 2 === 0
+                                      ? "bg-zinc-950"
+                                      : "bg-zinc-900/40";
+
+                            const rankBadgeClass =
+                              rank === 1
+                                ? "bg-amber-400 text-zinc-950"
+                                : rank === 2
+                                  ? "bg-zinc-200 text-zinc-950"
+                                  : rank === 3
+                                    ? "bg-orange-400 text-zinc-950"
+                                    : "bg-zinc-800 text-zinc-300";
+
+                            return (
+                              <tr key={row.team.id} className={rowHighlight}>
+                                <td className="py-3.5 pl-4">
+                                  <span
+                                    className={`inline-flex h-7 w-7 items-center justify-center rounded-lg font-mono text-xs font-black ${rankBadgeClass}`}
+                                  >
+                                    {rank}
+                                  </span>
+                                </td>
+                                <td className="py-3.5">
+                                  <div className="flex items-center gap-2.5">
+                                    <span className="text-base font-extrabold tracking-tight text-white">
+                                      {row.team.team_name}
                                     </span>
-                                  )}
-                                </div>
-                              </td>
-                              <td className="py-3.5 text-right font-mono text-base font-bold text-cyan-300">
-                                {row.kills}
-                              </td>
-                              <td className="py-3.5 text-right font-mono text-base font-bold text-zinc-300">
-                                {row.placePts}
-                              </td>
-                              <td className="py-3.5 pr-4 text-right font-mono text-lg font-black text-emerald-400">
-                                {row.totalPts}
-                              </td>
-                            </tr>
-                          );
-                        })
-                      )}
-                    </tbody>
-                  </table>
+                                    {row.placement === 1 && (
+                                      <span className="rounded border border-amber-400/40 bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-amber-300">
+                                        #1 WWCD
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="py-3.5 text-right font-mono text-base font-bold text-cyan-300">
+                                  {row.kills}
+                                </td>
+                                <td className="py-3.5 text-right font-mono text-base font-bold text-zinc-300">
+                                  {row.placePts}
+                                </td>
+                                <td className="py-3.5 pr-4 text-right font-mono text-lg font-black text-emerald-400">
+                                  {row.totalPts}
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  )}
                 </div>
 
                 {/* Conditional Free-Tier Footer */}
@@ -1455,9 +1959,7 @@ function TournamentDashboardContent() {
           </section>
 
           {/* Private Winner Payouts (Host Only) */}
-          {standings.some(
-            (row) => row.placement !== null || row.kills > 0
-          ) && (
+          {hasAnySavedResults && payoutWinners.length > 0 && (
             <section className="rounded-2xl border border-emerald-500/30 bg-zinc-950/90 p-5 shadow-[0_0_35px_rgba(16,185,129,0.06)] sm:p-6">
               <div className="flex flex-col gap-2 border-b border-zinc-800/80 pb-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
@@ -1480,7 +1982,7 @@ function TournamentDashboardContent() {
               </div>
 
               <div className="mt-4 space-y-3">
-                {standings.slice(0, 3).map((row, index) => {
+                {payoutWinners.map((row, index) => {
                   const rank = index + 1;
                   const isCopied = copiedPayoutTeamId === row.team.id;
                   const payoutMessage = `Congrats ${row.team.team_name}! You finished #${rank} in ${tournament.title} (${row.totalPts} pts). Please send your UPI ID or QR code here to receive your prize money!`;
@@ -1496,7 +1998,7 @@ function TournamentDashboardContent() {
                       key={row.team.id}
                       className="flex flex-col gap-3 rounded-xl border border-zinc-800/90 bg-zinc-900/50 p-4 sm:flex-row sm:items-center sm:justify-between"
                     >
-                      <div className="flex items-center gap-3 min-w-0">
+                      <div className="flex min-w-0 items-center gap-3">
                         <span
                           className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl font-mono text-xs font-black ${rankBadgeClass}`}
                         >

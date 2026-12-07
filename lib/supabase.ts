@@ -23,7 +23,19 @@ export interface Tournament {
   status: "open" | "completed";
   upi_id: string | null;
   qr_code_url: string | null;
+  custom_logo_url?: string | null;
+  total_matches?: number;
   created_at: string;
+}
+
+export interface MatchScore {
+  id: string;
+  tournament_id: string;
+  team_id: string;
+  match_number: number;
+  placement: number | null;
+  kills: number;
+  created_at?: string;
 }
 
 export interface Team {

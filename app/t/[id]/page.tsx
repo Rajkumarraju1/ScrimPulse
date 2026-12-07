@@ -27,9 +27,19 @@ import {
   Wallet,
 } from "lucide-react";
 import { Navbar } from "@/components/Navbar";
-import { type PlayerEntry, supabase, type Tournament } from "@/lib/supabase";
+import {
+  computeOverallStandings,
+  computeSingleMatchStandings,
+} from "@/lib/scoring";
+import {
+  type MatchScore,
+  type PlayerEntry,
+  supabase,
+  type Tournament,
+} from "@/lib/supabase";
 
 type PublicTab = "register" | "teams" | "results";
+type PublicMatchView = "overall" | number;
 
 interface PublicTeam {
   id: string;
@@ -74,7 +84,10 @@ function PublicRegistrationContent() {
 
   const [tournament, setTournament] = useState<Tournament | null>(null);
   const [teams, setTeams] = useState<PublicTeam[]>([]);
+  const [matchScores, setMatchScores] = useState<MatchScore[]>([]);
   const [activeTab, setActiveTab] = useState<PublicTab>("register");
+  const [publicMatchView, setPublicMatchView] =
+    useState<PublicMatchView>("overall");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -98,16 +111,22 @@ function PublicRegistrationContent() {
     let active = true;
 
     async function loadTournament() {
-      const [{ data, error }, { data: teamsData }] = await Promise.all([
-        supabase.from("tournaments").select("*").eq("id", tournamentId).single(),
-        supabase
-          .from("teams")
-          .select(
-            "id, tournament_id, team_name, players, status, placement, kills, created_at"
-          )
-          .eq("tournament_id", tournamentId)
-          .order("created_at", { ascending: true }),
-      ]);
+      const [{ data, error }, { data: teamsData }, { data: matchScoresData }] =
+        await Promise.all([
+          supabase.from("tournaments").select("*").eq("id", tournamentId).single(),
+          supabase
+            .from("teams")
+            .select(
+              "id, tournament_id, team_name, players, status, placement, kills, created_at"
+            )
+            .eq("tournament_id", tournamentId)
+            .order("created_at", { ascending: true }),
+          supabase
+            .from("match_scores")
+            .select("id, tournament_id, team_id, match_number, placement, kills")
+            .eq("tournament_id", tournamentId)
+            .order("match_number", { ascending: true }),
+        ]);
 
       if (!active) return;
 
@@ -118,15 +137,34 @@ function PublicRegistrationContent() {
       } else {
         const fetched = data as Tournament;
         const fetchedTeams = (teamsData ?? []) as PublicTeam[];
-        const hasSavedResults = fetchedTeams.some(
+        const fetchedMatchScores = (matchScoresData ?? []) as MatchScore[];
+        const hasLegacyResults = fetchedTeams.some(
           (t) =>
             t.status === "approved" &&
             (t.placement !== null || (t.kills ?? 0) > 0)
         );
+        const hasMultiMatchResults = fetchedMatchScores.some(
+          (m) => m.placement !== null || (m.kills ?? 0) > 0
+        );
         const isTournamentCompleted =
-          fetched.status === "completed" || hasSavedResults;
+          fetched.status === "completed" ||
+          hasLegacyResults ||
+          hasMultiMatchResults;
+
+        const maxScoreMatch = fetchedMatchScores.reduce(
+          (max, row) => Math.max(max, row.match_number),
+          1
+        );
+        const computedTotalMatches = Math.max(
+          1,
+          fetched.total_matches ?? 1,
+          maxScoreMatch
+        );
+
         setTournament(fetched);
         setTeams(fetchedTeams);
+        setMatchScores(fetchedMatchScores);
+        setPublicMatchView(computedTotalMatches > 1 ? "overall" : 1);
         setActiveTab(isTournamentCompleted ? "results" : "register");
         const limits = getModeRosterLimits(fetched.mode);
         setPlayers(createEmptyPlayers(limits.initial));
@@ -158,12 +196,29 @@ function PublicRegistrationContent() {
     [teams]
   );
 
+  const totalMatches = useMemo(() => {
+    const fromTournament = tournament?.total_matches ?? 1;
+    const fromScores = matchScores.reduce(
+      (max, row) => Math.max(max, row.match_number),
+      1
+    );
+    return Math.max(1, fromTournament, fromScores);
+  }, [matchScores, tournament?.total_matches]);
+
+  const hasMultiMatch = useMemo(() => {
+    const distinctMatches = new Set(matchScores.map((r) => r.match_number)).size;
+    return totalMatches > 1 || distinctMatches > 1;
+  }, [matchScores, totalMatches]);
+
   const hasSavedResults = useMemo(
     () =>
+      matchScores.some(
+        (row) => row.placement !== null || (row.kills ?? 0) > 0
+      ) ||
       approvedTeams.some(
         (team) => team.placement !== null || (team.kills ?? 0) > 0
       ),
-    [approvedTeams]
+    [approvedTeams, matchScores]
   );
 
   const isCompleted = useMemo(
@@ -171,36 +226,30 @@ function PublicRegistrationContent() {
     [hasSavedResults, tournament?.status]
   );
 
+  const activeMatchNumber =
+    typeof publicMatchView === "number" ? publicMatchView : 1;
+
   const standings = useMemo(() => {
     if (!tournament) return [];
+    return computeSingleMatchStandings(
+      approvedTeams,
+      tournament.placement_points,
+      tournament.kill_point,
+      activeMatchNumber,
+      matchScores
+    );
+  }, [activeMatchNumber, approvedTeams, matchScores, tournament]);
 
-    const rows = approvedTeams.map((team) => {
-      const kills = Math.max(0, team.kills ?? 0);
-      const placePts =
-        team.placement !== null
-          ? Number(tournament.placement_points?.[String(team.placement)] ?? 0)
-          : 0;
-      const killPts = kills * tournament.kill_point;
-      const totalPts = placePts + killPts;
-
-      return {
-        team,
-        kills,
-        placePts,
-        killPts,
-        totalPts,
-      };
-    });
-
-    rows.sort((a, b) => {
-      if (b.totalPts !== a.totalPts) return b.totalPts - a.totalPts;
-      if (b.placePts !== a.placePts) return b.placePts - a.placePts;
-      if (b.kills !== a.kills) return b.kills - a.kills;
-      return a.team.team_name.localeCompare(b.team.team_name);
-    });
-
-    return rows;
-  }, [approvedTeams, tournament]);
+  const overallStandings = useMemo(() => {
+    if (!tournament) return [];
+    return computeOverallStandings(
+      approvedTeams,
+      tournament.placement_points,
+      tournament.kill_point,
+      totalMatches,
+      matchScores
+    );
+  }, [approvedTeams, matchScores, totalMatches, tournament]);
 
   const rosterLimits = useMemo(
     () =>
@@ -423,19 +472,29 @@ function PublicRegistrationContent() {
 
   const whatsappResultsShareUrl = useMemo(() => {
     if (!tournament) return "https://wa.me/";
-    const topLines = standings
-      .slice(0, 5)
-      .map(
-        (row, idx) =>
-          `#${idx + 1} ${row.team.team_name} — ${row.totalPts} pts (${row.kills} kills)`
-      )
-      .join("\n");
+    const isOverall = hasMultiMatch && publicMatchView === "overall";
+    const topLines = (
+      isOverall
+        ? overallStandings.slice(0, 5).map(
+            (row, idx) =>
+              `#${idx + 1} ${row.team.team_name} — ${row.overallPts} pts (${row.totalKills} kills)`
+          )
+        : standings.slice(0, 5).map(
+            (row, idx) =>
+              `#${idx + 1} ${row.team.team_name} — ${row.totalPts} pts (${row.kills} kills)`
+          )
+    ).join("\n");
     const summaryBlock = topLines
       ? `\n\n${topLines}`
       : "\n\nLive standings updated on scrims.site!";
-    const shareText = `🏆 *SCRIMS - ${tournament.title} Points Table* (${tournament.game} • ${tournament.mode})${summaryBlock}\n\nView full standings:\nhttps://scrims.site/t/${tournament.id}`;
+    const label = isOverall
+      ? "Overall Standings"
+      : hasMultiMatch
+        ? `Match ${publicMatchView} Points Table`
+        : "Points Table";
+    const shareText = `🏆 *SCRIMS - ${tournament.title} ${label}* (${tournament.game} • ${tournament.mode})${summaryBlock}\n\nView full standings:\nhttps://scrims.site/t/${tournament.id}`;
     return `https://wa.me/?text=${encodeURIComponent(shareText)}`;
-  }, [standings, tournament]);
+  }, [hasMultiMatch, overallStandings, publicMatchView, standings, tournament]);
 
   if (loading) {
     return <RegistrationLoadingFallback />;
@@ -1089,14 +1148,48 @@ function PublicRegistrationContent() {
             </a>
           </div>
 
-          {!hasSavedResults && standings.length > 0 && (
+          {hasMultiMatch && (
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setPublicMatchView("overall")}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition-all ${
+                  publicMatchView === "overall"
+                    ? "border-cyan-400/60 bg-cyan-400/15 text-cyan-300"
+                    : "border-zinc-800 bg-zinc-900/60 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+                }`}
+              >
+                <Trophy className="h-3.5 w-3.5" />
+                <span>Overall Standings</span>
+              </button>
+
+              {Array.from({ length: totalMatches }, (_, idx) => idx + 1).map(
+                (matchNum) => (
+                  <button
+                    key={`public-match-${matchNum}`}
+                    type="button"
+                    onClick={() => setPublicMatchView(matchNum)}
+                    className={`rounded-xl border px-3.5 py-2 text-xs font-bold transition-all ${
+                      publicMatchView === matchNum
+                        ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-300"
+                        : "border-zinc-800 bg-zinc-900/60 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+                    }`}
+                  >
+                    Match {matchNum}
+                  </button>
+                )
+              )}
+            </div>
+          )}
+
+          {!hasSavedResults && approvedTeams.length > 0 && (
             <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
               Match scores have not been published yet. Confirmed teams are
               listed below and will rank automatically once results are saved.
             </div>
           )}
 
-          {standings.length === 0 ? (
+          {approvedTeams.length === 0 ? (
             <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/30 px-6 py-12 text-center">
               <Trophy className="h-8 w-8 text-zinc-600" />
               <p className="mt-3 text-sm font-semibold text-zinc-300">
@@ -1106,6 +1199,76 @@ function PublicRegistrationContent() {
                 Standings appear here once squads are confirmed and match scores
                 are posted.
               </p>
+            </div>
+          ) : hasMultiMatch && publicMatchView === "overall" ? (
+            <div className="overflow-x-auto rounded-2xl border border-zinc-800 bg-[#09090b]">
+              <table className="w-full min-w-[520px] border-collapse text-left">
+                <thead>
+                  <tr className="border-b border-zinc-800 text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                    <th className="w-16 py-3 pl-4">#</th>
+                    <th className="py-3">Team Name</th>
+                    <th className="w-20 py-3 text-right">Matches</th>
+                    <th className="w-20 py-3 text-right">Kills</th>
+                    <th className="w-24 py-3 text-right">Place Pts</th>
+                    <th className="w-28 py-3 pr-4 text-right text-emerald-400">
+                      Overall Pts
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-800/70">
+                  {overallStandings.map((row, index) => {
+                    const rank = index + 1;
+                    const rowHighlight =
+                      rank === 1
+                        ? "bg-gradient-to-r from-amber-500/20 via-amber-500/10 to-transparent border-l-4 border-l-amber-400"
+                        : rank === 2
+                          ? "bg-gradient-to-r from-zinc-300/15 via-zinc-300/5 to-transparent border-l-4 border-l-zinc-300"
+                          : rank === 3
+                            ? "bg-gradient-to-r from-orange-500/18 via-orange-500/5 to-transparent border-l-4 border-l-orange-400"
+                            : index % 2 === 0
+                              ? "bg-zinc-950"
+                              : "bg-zinc-900/40";
+
+                    const rankBadgeClass =
+                      rank === 1
+                        ? "bg-amber-400 text-zinc-950"
+                        : rank === 2
+                          ? "bg-zinc-200 text-zinc-950"
+                          : rank === 3
+                            ? "bg-orange-400 text-zinc-950"
+                            : "bg-zinc-800 text-zinc-300";
+
+                    return (
+                      <tr key={row.team.id} className={rowHighlight}>
+                        <td className="py-3 pl-4">
+                          <span
+                            className={`inline-flex h-7 w-7 items-center justify-center rounded-lg font-mono text-xs font-black ${rankBadgeClass}`}
+                          >
+                            {rank}
+                          </span>
+                        </td>
+                        <td className="py-3">
+                          <span className="text-sm font-bold text-white sm:text-base">
+                            {row.team.team_name}
+                          </span>
+                        </td>
+                        <td className="py-3 text-right font-mono text-sm font-bold text-zinc-400 sm:text-base">
+                          {row.matchesPlayed}
+                        </td>
+                        <td className="py-3 text-right font-mono text-sm font-bold text-cyan-300 sm:text-base">
+                          {row.totalKills}
+                        </td>
+                        <td className="py-3 text-right font-mono text-sm font-bold text-zinc-300 sm:text-base">
+                          {row.totalPlacePts}
+                        </td>
+                        <td className="py-3 pr-4 text-right font-mono text-base font-black text-emerald-400 sm:text-lg">
+                          {row.overallPts}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           ) : (
             <div className="overflow-x-auto rounded-2xl border border-zinc-800 bg-[#09090b]">
@@ -1158,7 +1321,7 @@ function PublicRegistrationContent() {
                             <span className="text-sm font-bold text-white sm:text-base">
                               {row.team.team_name}
                             </span>
-                            {row.team.placement === 1 && (
+                            {row.placement === 1 && (
                               <span className="rounded border border-amber-400/40 bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-amber-300">
                                 #1 WWCD
                               </span>
