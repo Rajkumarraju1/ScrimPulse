@@ -202,7 +202,7 @@ export default function TournamentsDirectoryPage() {
               Public Scrims Directory
             </span>
             <h1 className="mt-3 text-2xl font-extrabold tracking-tight text-white sm:text-4xl">
-              Browse Live Scrims &amp; Tournaments
+              Live Free Fire MAX &amp; BGMI Scrims &amp; Custom Rooms
             </h1>
             <p className="mt-1.5 max-w-2xl text-sm text-zinc-400">
               Find open custom lobbies to register your squad or inspect live
@@ -378,9 +378,19 @@ export default function TournamentsDirectoryPage() {
                       </span>
                     </div>
 
-                    <h2 className="mt-3 line-clamp-2 text-lg font-bold tracking-tight text-white">
-                      {tournament.title}
-                    </h2>
+                    <div className="mt-3 flex items-start gap-3">
+                      {tournament.custom_logo_url && (
+                        /* eslint-disable-next-line @next/next/no-img-element */
+                        <img
+                          src={tournament.custom_logo_url}
+                          alt={`${tournament.title} — ${tournament.game} ${tournament.mode} tournament logo`}
+                          className="h-10 w-10 shrink-0 rounded-xl border border-zinc-800 bg-zinc-900 object-contain p-1"
+                        />
+                      )}
+                      <h2 className="line-clamp-2 text-lg font-bold tracking-tight text-white">
+                        {tournament.title}
+                      </h2>
+                    </div>
 
                     <div className="mt-2.5 flex flex-wrap gap-1.5">
                       <span className="rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs font-semibold text-zinc-200">

@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { LivePointsPreview } from "@/components/LivePointsPreview";
 import { Navbar } from "@/components/Navbar";
+import { serializeJsonLd } from "@/lib/seo";
 
 const FEATURES = [
   {
@@ -44,9 +45,44 @@ const SUPPORTED_GAMES = [
   { name: "Valorant", tag: "Custom Bracket & Points" },
 ];
 
+const HOMEPAGE_JSON_LD = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      name: "Scrims",
+      url: "https://scrims.site",
+      description:
+        "Free Fire MAX & BGMI tournament hosting platform with UPI squad registration and automated broadcast PNG points tables.",
+    },
+    {
+      "@type": "SoftwareApplication",
+      name: "Scrims",
+      applicationCategory: "GameApplication",
+      operatingSystem: "Web",
+      url: "https://scrims.site",
+      description:
+        "Host Free Fire MAX, BGMI, and Valorant custom rooms, automate UPI screenshot verification, and generate instant broadcast PNG points tables.",
+      offers: {
+        "@type": "AggregateOffer",
+        priceCurrency: "INR",
+        lowPrice: "0",
+        highPrice: "399",
+        offerCount: "3",
+      },
+    },
+  ],
+};
+
 export default function HomePage() {
   return (
     <div className="relative flex min-h-screen flex-col bg-[#09090b] text-zinc-100">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: serializeJsonLd(HOMEPAGE_JSON_LD),
+        }}
+      />
       <Navbar />
 
       {/* Ambient tactical glow */}

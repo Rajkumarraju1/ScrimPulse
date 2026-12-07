@@ -12,32 +12,50 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+const DEFAULT_TITLE = "Scrims — Free Fire MAX & BGMI Tournament Platform";
+const DEFAULT_DESCRIPTION =
+  "Run custom Free Fire MAX & BGMI scrims, automate UPI squad registrations, and generate broadcast-ready PNG points tables in seconds on scrims.site.";
+
 export const metadata: Metadata = {
   metadataBase: new URL("https://scrims.site"),
-  title: "Scrims - Run Scrims & Generate Points Tables",
-  description:
-    "Run custom esports scrims and instant points tables on scrims.site for Free Fire MAX, BGMI, and Valorant. Automate team registrations, lobby tracking, and PNG standings.",
+  title: {
+    default: DEFAULT_TITLE,
+    template: "%s | Scrims — Free Fire MAX & BGMI Tournament Platform",
+  },
+  description: DEFAULT_DESCRIPTION,
+  keywords: [
+    "Free Fire MAX scrims",
+    "BGMI custom rooms",
+    "esports points table maker",
+    "scrims registration",
+    "paid custom room tournament",
+    "BGMI points table generator",
+    "Free Fire tournament organizer",
+    "mobile esports India",
+  ],
+  alternates: {
+    canonical: "/",
+  },
   openGraph: {
-    title: "Scrims - Run Scrims & Generate Points Tables",
-    description:
-      "Run custom esports scrims and instant points tables on scrims.site for Free Fire MAX, BGMI, and Valorant.",
+    title: DEFAULT_TITLE,
+    description: DEFAULT_DESCRIPTION,
     url: "https://scrims.site",
     siteName: "Scrims",
+    locale: "en_IN",
     images: [
       {
         url: "/logo.jpg",
         width: 1024,
         height: 570,
-        alt: "Scrims — Esports Tournament & Scrims Manager",
+        alt: "Scrims — Free Fire MAX & BGMI Tournament Platform",
       },
     ],
     type: "website",
   },
   twitter: {
     card: "summary_large_image",
-    title: "Scrims - Run Scrims & Generate Points Tables",
-    description:
-      "Run custom esports scrims and instant points tables on scrims.site.",
+    title: DEFAULT_TITLE,
+    description: DEFAULT_DESCRIPTION,
     images: ["/logo.jpg"],
   },
 };
