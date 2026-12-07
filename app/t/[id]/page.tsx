@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
@@ -78,6 +78,25 @@ function RegistrationLoadingFallback() {
   );
 }
 
+interface PlayerFieldError {
+  ign?: string;
+  uid?: string;
+}
+
+interface RegistrationFieldErrors {
+  teamName?: string;
+  captainWhatsapp?: string;
+  players: Record<number, PlayerFieldError>;
+  screenshot?: string;
+}
+
+const EMPTY_FIELD_ERRORS: RegistrationFieldErrors = {
+  players: {},
+};
+
+const INDIAN_MOBILE_REGEX = /^[6-9]\d{9}$/;
+const IN_GAME_UID_REGEX = /^\d{8,11}$/;
+
 function PublicRegistrationContent() {
   const params = useParams<{ id: string }>();
   const tournamentId = params?.id;
@@ -101,10 +120,18 @@ function PublicRegistrationContent() {
   );
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] =
+    useState<RegistrationFieldErrors>(EMPTY_FIELD_ERRORS);
   const [submittedTeamName, setSubmittedTeamName] = useState<string | null>(
     null
   );
   const [copiedUpi, setCopiedUpi] = useState(false);
+
+  const teamNameInputRef = useRef<HTMLInputElement | null>(null);
+  const captainWhatsappInputRef = useRef<HTMLInputElement | null>(null);
+  const playerIgnRefs = useRef<Record<number, HTMLInputElement | null>>({});
+  const playerUidRefs = useRef<Record<number, HTMLInputElement | null>>({});
+  const screenshotBoxRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!tournamentId) return;
@@ -259,16 +286,50 @@ function PublicRegistrationContent() {
     [tournament]
   );
 
+  function handleCaptainWhatsappChange(value: string) {
+    const digitsOnly = value.replace(/\D/g, "").slice(0, 10);
+    setCaptainWhatsapp(digitsOnly);
+    setFieldErrors((prev) =>
+      prev.captainWhatsapp ? { ...prev, captainWhatsapp: undefined } : prev
+    );
+  }
+
   function handlePlayerChange(
     index: number,
     field: keyof PlayerEntry,
     value: string
   ) {
+    const nextValue =
+      field === "uid" ? value.replace(/\D/g, "").slice(0, 11) : value;
+
     setPlayers((prev) =>
       prev.map((player, i) =>
-        i === index ? { ...player, [field]: value } : player
+        i === index ? { ...player, [field]: nextValue } : player
       )
     );
+
+    setFieldErrors((prev) => {
+      if (field === "ign") {
+        if (!prev.players[index]?.ign) return prev;
+        const nextPlayers = { ...prev.players };
+        const nextEntry = { ...nextPlayers[index] };
+        delete nextEntry.ign;
+        if (!nextEntry.uid) delete nextPlayers[index];
+        else nextPlayers[index] = nextEntry;
+        return { ...prev, players: nextPlayers };
+      }
+
+      // When any UID changes, clear UID errors across roster (clears stale duplicate errors too)
+      const hasAnyUidError = Object.values(prev.players).some((err) => err.uid);
+      if (!hasAnyUidError) return prev;
+      const nextPlayers: Record<number, PlayerFieldError> = {};
+      for (const [key, entry] of Object.entries(prev.players)) {
+        if (entry.ign) {
+          nextPlayers[Number(key)] = { ign: entry.ign };
+        }
+      }
+      return { ...prev, players: nextPlayers };
+    });
   }
 
   function handleAddPlayer() {
@@ -282,6 +343,15 @@ function PublicRegistrationContent() {
     setPlayers((prev) => {
       if (prev.length <= rosterLimits.min) return prev;
       return prev.filter((_, i) => i !== index);
+    });
+    setFieldErrors((prev) => {
+      const nextPlayers: Record<number, PlayerFieldError> = {};
+      for (const [key, entry] of Object.entries(prev.players)) {
+        const idx = Number(key);
+        if (idx < index) nextPlayers[idx] = entry;
+        else if (idx > index) nextPlayers[idx - 1] = entry;
+      }
+      return { ...prev, players: nextPlayers };
     });
   }
 
@@ -313,6 +383,21 @@ function PublicRegistrationContent() {
 
     setScreenshotFile(file);
     setScreenshotPreview(URL.createObjectURL(file));
+    setFieldErrors((prev) =>
+      prev.screenshot ? { ...prev, screenshot: undefined } : prev
+    );
+  }
+
+  function focusInvalidTarget(target: HTMLElement | null) {
+    if (!target) return;
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      target instanceof HTMLSelectElement
+    ) {
+      target.focus({ preventScroll: true });
+    }
   }
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
@@ -322,48 +407,91 @@ function PublicRegistrationContent() {
     setSubmitError(null);
 
     const trimmedTeamName = teamName.trim();
-    const trimmedWhatsapp = captainWhatsapp.trim();
+    const trimmedWhatsapp = captainWhatsapp.replace(/\D/g, "");
+    const nextErrors: RegistrationFieldErrors = { players: {} };
+    let firstInvalidTarget: HTMLElement | null = null;
+    let firstErrorSummary: string | null = null;
+
+    const recordInvalid = (message: string, target: HTMLElement | null) => {
+      if (!firstErrorSummary) firstErrorSummary = message;
+      if (!firstInvalidTarget && target) firstInvalidTarget = target;
+    };
 
     if (!trimmedTeamName) {
-      setSubmitError("Please enter your team name.");
-      return;
+      nextErrors.teamName = "Please enter your team name.";
+      recordInvalid(nextErrors.teamName, teamNameInputRef.current);
     }
 
-    if (!trimmedWhatsapp) {
-      setSubmitError("Please enter the captain's WhatsApp number.");
-      return;
-    }
-
-    const sanitizedPlayers = players
-      .map((p) => ({ ign: p.ign.trim(), uid: p.uid.trim() }))
-      .filter((p) => p.ign.length > 0 || p.uid.length > 0);
-
-    if (sanitizedPlayers.length < rosterLimits.min) {
-      setSubmitError(
-        `Please enter at least ${rosterLimits.min} player${
-          rosterLimits.min > 1 ? "s" : ""
-        } for ${tournament.mode} mode.`
+    if (!INDIAN_MOBILE_REGEX.test(trimmedWhatsapp)) {
+      nextErrors.captainWhatsapp = "Enter a valid 10-digit mobile number";
+      recordInvalid(
+        nextErrors.captainWhatsapp,
+        captainWhatsappInputRef.current
       );
-      return;
     }
 
-    const incompletePlayer = sanitizedPlayers.find(
-      (p) => !p.ign || !p.uid
-    );
-    if (incompletePlayer) {
-      setSubmitError(
-        "Every entered player must include both an IGN and an In-Game UID."
-      );
-      return;
-    }
+    const seenUids = new Set<string>();
+    const sanitizedPlayers: PlayerEntry[] = [];
+
+    players.forEach((player, idx) => {
+      const ign = player.ign.trim();
+      const uid = player.uid.replace(/\D/g, "");
+      const isRequiredSlot = idx < rosterLimits.min;
+      const isEntered = ign.length > 0 || uid.length > 0;
+      const rowErrors: PlayerFieldError = {};
+
+      if ((isRequiredSlot || isEntered) && !ign) {
+        rowErrors.ign = `Player ${idx + 1} IGN is required`;
+        recordInvalid(rowErrors.ign, playerIgnRefs.current[idx] ?? null);
+      }
+
+      if ((isRequiredSlot || isEntered) && !uid) {
+        rowErrors.uid = `Player ${idx + 1} UID is required`;
+        recordInvalid(rowErrors.uid, playerUidRefs.current[idx] ?? null);
+      } else if (uid.length > 0 && !IN_GAME_UID_REGEX.test(uid)) {
+        rowErrors.uid = "UID must be 8–11 digits";
+        recordInvalid(rowErrors.uid, playerUidRefs.current[idx] ?? null);
+      } else if (uid.length > 0) {
+        if (seenUids.has(uid)) {
+          rowErrors.uid = "Duplicate UID in roster";
+          recordInvalid(rowErrors.uid, playerUidRefs.current[idx] ?? null);
+        } else {
+          seenUids.add(uid);
+        }
+      }
+
+      if (rowErrors.ign || rowErrors.uid) {
+        nextErrors.players[idx] = rowErrors;
+      }
+
+      if (ign && uid) {
+        sanitizedPlayers.push({ ign, uid });
+      }
+    });
 
     const requiresScreenshot = tournament.entry_fee > 0;
     if (requiresScreenshot && !screenshotFile) {
+      nextErrors.screenshot = `Payment screenshot is required for ₹${tournament.entry_fee} entry.`;
+      recordInvalid(nextErrors.screenshot, screenshotBoxRef.current);
+    }
+
+    const hasPlayerErrors = Object.keys(nextErrors.players).length > 0;
+    if (
+      nextErrors.teamName ||
+      nextErrors.captainWhatsapp ||
+      hasPlayerErrors ||
+      nextErrors.screenshot
+    ) {
+      setFieldErrors(nextErrors);
       setSubmitError(
-        `Payment screenshot is required for ₹${tournament.entry_fee} entry.`
+        firstErrorSummary ??
+          "Please fix the highlighted registration fields before submitting."
       );
+      focusInvalidTarget(firstInvalidTarget);
       return;
     }
+
+    setFieldErrors(EMPTY_FIELD_ERRORS);
 
     setSubmitting(true);
     try {
@@ -449,6 +577,7 @@ function PublicRegistrationContent() {
       setScreenshotPreview(null);
     }
     setSubmitError(null);
+    setFieldErrors(EMPTY_FIELD_ERRORS);
   }
 
   async function handleCopyUpiId() {
@@ -733,6 +862,7 @@ function PublicRegistrationContent() {
       ) : (
         <form
           onSubmit={handleSubmit}
+          noValidate
           className="rounded-2xl border border-zinc-800 bg-zinc-950/90 p-5 sm:p-7"
         >
           <div className="border-b border-zinc-800/80 pb-4">
@@ -762,14 +892,36 @@ function PublicRegistrationContent() {
                   <span>Team Name</span>
                 </label>
                 <input
+                  ref={teamNameInputRef}
                   id="team-name"
                   type="text"
                   required
+                  aria-invalid={Boolean(fieldErrors.teamName)}
                   value={teamName}
-                  onChange={(e) => setTeamName(e.target.value)}
+                  onChange={(e) => {
+                    setTeamName(e.target.value);
+                    if (fieldErrors.teamName) {
+                      setFieldErrors((prev) => ({
+                        ...prev,
+                        teamName: undefined,
+                      }));
+                    }
+                  }}
                   placeholder="e.g. Team Phoenix"
-                  className="w-full rounded-xl border border-zinc-800 bg-zinc-900/90 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-emerald-500 focus:outline-none"
+                  className={`w-full rounded-xl border bg-zinc-900/90 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none ${
+                    fieldErrors.teamName
+                      ? "border-red-500 focus:border-red-500"
+                      : "border-zinc-800 focus:border-emerald-500"
+                  }`}
                 />
+                {fieldErrors.teamName && (
+                  <p
+                    role="alert"
+                    className="mt-1.5 text-xs font-medium text-red-400"
+                  >
+                    {fieldErrors.teamName}
+                  </p>
+                )}
               </div>
 
               <div>
@@ -781,14 +933,30 @@ function PublicRegistrationContent() {
                   <span>Captain WhatsApp Number</span>
                 </label>
                 <input
+                  ref={captainWhatsappInputRef}
                   id="captain-whatsapp"
                   type="tel"
+                  inputMode="numeric"
+                  maxLength={10}
                   required
+                  aria-invalid={Boolean(fieldErrors.captainWhatsapp)}
                   value={captainWhatsapp}
-                  onChange={(e) => setCaptainWhatsapp(e.target.value)}
-                  placeholder="e.g. +91 9876543210"
-                  className="w-full rounded-xl border border-zinc-800 bg-zinc-900/90 px-3.5 py-2.5 font-mono text-sm text-white placeholder-zinc-500 focus:border-cyan-500 focus:outline-none"
+                  onChange={(e) => handleCaptainWhatsappChange(e.target.value)}
+                  placeholder="e.g. 9876543210"
+                  className={`w-full rounded-xl border bg-zinc-900/90 px-3.5 py-2.5 font-mono text-sm text-white placeholder-zinc-500 focus:outline-none ${
+                    fieldErrors.captainWhatsapp
+                      ? "border-red-500 focus:border-red-500"
+                      : "border-zinc-800 focus:border-cyan-500"
+                  }`}
                 />
+                {fieldErrors.captainWhatsapp && (
+                  <p
+                    role="alert"
+                    className="mt-1.5 text-xs font-medium text-red-400"
+                  >
+                    {fieldErrors.captainWhatsapp}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -844,28 +1012,67 @@ function PublicRegistrationContent() {
                     </div>
 
                     <div className="grid gap-2.5 sm:grid-cols-2">
-                      <input
-                        type="text"
-                        required={idx < rosterLimits.min}
-                        value={player.ign}
-                        onChange={(e) =>
-                          handlePlayerChange(idx, "ign", e.target.value)
-                        }
-                        placeholder={`Player ${idx + 1} IGN`}
-                        aria-label={`Player ${idx + 1} IGN`}
-                        className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm text-white placeholder-zinc-500 focus:border-emerald-500 focus:outline-none"
-                      />
-                      <input
-                        type="text"
-                        required={idx < rosterLimits.min}
-                        value={player.uid}
-                        onChange={(e) =>
-                          handlePlayerChange(idx, "uid", e.target.value)
-                        }
-                        placeholder={`Player ${idx + 1} UID`}
-                        aria-label={`Player ${idx + 1} UID`}
-                        className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 font-mono text-sm text-white placeholder-zinc-500 focus:border-cyan-500 focus:outline-none"
-                      />
+                      <div>
+                        <input
+                          ref={(el) => {
+                            playerIgnRefs.current[idx] = el;
+                          }}
+                          type="text"
+                          required={idx < rosterLimits.min}
+                          aria-invalid={Boolean(fieldErrors.players[idx]?.ign)}
+                          value={player.ign}
+                          onChange={(e) =>
+                            handlePlayerChange(idx, "ign", e.target.value)
+                          }
+                          placeholder={`Player ${idx + 1} IGN`}
+                          aria-label={`Player ${idx + 1} IGN`}
+                          className={`w-full rounded-lg border bg-zinc-900 px-3 py-2 text-sm text-white placeholder-zinc-500 focus:outline-none ${
+                            fieldErrors.players[idx]?.ign
+                              ? "border-red-500 focus:border-red-500"
+                              : "border-zinc-800 focus:border-emerald-500"
+                          }`}
+                        />
+                        {fieldErrors.players[idx]?.ign && (
+                          <p
+                            role="alert"
+                            className="mt-1 text-xs font-medium text-red-400"
+                          >
+                            {fieldErrors.players[idx]?.ign}
+                          </p>
+                        )}
+                      </div>
+
+                      <div>
+                        <input
+                          ref={(el) => {
+                            playerUidRefs.current[idx] = el;
+                          }}
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={11}
+                          required={idx < rosterLimits.min}
+                          aria-invalid={Boolean(fieldErrors.players[idx]?.uid)}
+                          value={player.uid}
+                          onChange={(e) =>
+                            handlePlayerChange(idx, "uid", e.target.value)
+                          }
+                          placeholder={`Player ${idx + 1} UID`}
+                          aria-label={`Player ${idx + 1} UID`}
+                          className={`w-full rounded-lg border bg-zinc-900 px-3 py-2 font-mono text-sm text-white placeholder-zinc-500 focus:outline-none ${
+                            fieldErrors.players[idx]?.uid
+                              ? "border-red-500 focus:border-red-500"
+                              : "border-zinc-800 focus:border-cyan-500"
+                          }`}
+                        />
+                        {fieldErrors.players[idx]?.uid && (
+                          <p
+                            role="alert"
+                            className="mt-1 text-xs font-medium text-red-400"
+                          >
+                            {fieldErrors.players[idx]?.uid}
+                          </p>
+                        )}
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -957,7 +1164,14 @@ function PublicRegistrationContent() {
             )}
 
             {/* Step 2: Payment Screenshot Upload */}
-            <div className="rounded-2xl border border-zinc-800/90 bg-zinc-900/40 p-4">
+            <div
+              ref={screenshotBoxRef}
+              className={`rounded-2xl border bg-zinc-900/40 p-4 ${
+                fieldErrors.screenshot
+                  ? "border-red-500"
+                  : "border-zinc-800/90"
+              }`}
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <ImagePlus className="h-4 w-4 text-emerald-400" />
@@ -996,6 +1210,15 @@ function PublicRegistrationContent() {
                   className="sr-only"
                 />
               </label>
+
+              {fieldErrors.screenshot && (
+                <p
+                  role="alert"
+                  className="mt-2 text-xs font-medium text-red-400"
+                >
+                  {fieldErrors.screenshot}
+                </p>
+              )}
 
               {screenshotPreview && (
                 <div className="mt-3 overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950 p-2">
