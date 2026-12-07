@@ -2,6 +2,7 @@
 
 import { Clock, Crown, Sparkles, Zap } from "lucide-react";
 import {
+  DAILY_FREE_LIMIT_SECONDS,
   formatRemainingTime,
   type SubscriptionPlan,
 } from "@/lib/subscription";
@@ -9,6 +10,7 @@ import {
 interface PlanStatusBadgeProps {
   effectivePlan: SubscriptionPlan;
   freeSecondsRemaining: number;
+  dailyFreeStartedAt?: string | null;
   loading?: boolean;
   onUpgradeClick: () => void;
 }
@@ -16,6 +18,7 @@ interface PlanStatusBadgeProps {
 export function PlanStatusBadge({
   effectivePlan,
   freeSecondsRemaining,
+  dailyFreeStartedAt = null,
   loading = false,
   onUpgradeClick,
 }: PlanStatusBadgeProps) {
@@ -50,6 +53,10 @@ export function PlanStatusBadge({
   }
 
   if (freeSecondsRemaining > 0) {
+    const isWindowRunning =
+      Boolean(dailyFreeStartedAt) ||
+      freeSecondsRemaining < DAILY_FREE_LIMIT_SECONDS;
+
     return (
       <button
         type="button"
@@ -57,10 +64,14 @@ export function PlanStatusBadge({
         className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-300 transition-colors hover:border-cyan-400/50 hover:text-cyan-300"
       >
         <Clock className="h-3.5 w-3.5" />
-        <span>
-          Free Daily Trial: {formatRemainingTime(freeSecondsRemaining)} left •{" "}
-          <span className="font-bold underline">Upgrade</span>
-        </span>
+        {isWindowRunning ? (
+          <span className="tabular-nums">
+            Free Daily Trial: {formatRemainingTime(freeSecondsRemaining, true)}{" "}
+            left • <span className="font-bold underline">Upgrade</span>
+          </span>
+        ) : (
+          <span>Free Daily Trial: 3h 0m (starts on create)</span>
+        )}
       </button>
     );
   }

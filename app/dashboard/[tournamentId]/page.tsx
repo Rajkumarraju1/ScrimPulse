@@ -48,7 +48,10 @@ import {
 import { Navbar } from "@/components/Navbar";
 import { PlanStatusBadge } from "@/components/PlanStatusBadge";
 import { UpgradeModal } from "@/components/UpgradeModal";
-import { useOrganizerSubscription } from "@/lib/subscription";
+import {
+  isTimestampFromToday,
+  useOrganizerSubscription,
+} from "@/lib/subscription";
 import {
   computeOverallStandings,
   computeSingleMatchStandings,
@@ -226,6 +229,34 @@ function TournamentDashboardContent() {
     },
     [router]
   );
+
+  // Auto-heal free hosting window when opening a tournament created today
+  const {
+    loading: subLoading,
+    effectivePlan: subEffectivePlan,
+    dailyFreeStartedAt: subStartedAt,
+    startDailyFreeWindow: startSubFreeWindow,
+  } = subscription;
+
+  useEffect(() => {
+    if (
+      !tournament ||
+      subLoading ||
+      subEffectivePlan !== "free" ||
+      subStartedAt
+    ) {
+      return;
+    }
+    if (!isTimestampFromToday(tournament.created_at)) return;
+
+    void startSubFreeWindow(tournament.created_at);
+  }, [
+    tournament,
+    subLoading,
+    subEffectivePlan,
+    subStartedAt,
+    startSubFreeWindow,
+  ]);
 
   // Sync tournament.is_pro when the organizer holds an active Scrims Pro plan
   useEffect(() => {
@@ -1067,6 +1098,7 @@ function TournamentDashboardContent() {
               <PlanStatusBadge
                 effectivePlan={subscription.effectivePlan}
                 freeSecondsRemaining={subscription.freeSecondsRemaining}
+                dailyFreeStartedAt={subscription.dailyFreeStartedAt}
                 loading={subscription.loading}
                 onUpgradeClick={() => {
                   setUpgradeDefaultPlan("pro");

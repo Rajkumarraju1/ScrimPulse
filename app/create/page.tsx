@@ -606,6 +606,7 @@ export default function CreateTournamentPage() {
                 <PlanStatusBadge
                   effectivePlan={subscription.effectivePlan}
                   freeSecondsRemaining={subscription.freeSecondsRemaining}
+                  dailyFreeStartedAt={subscription.dailyFreeStartedAt}
                   loading={subscription.loading}
                   onUpgradeClick={() => {
                     setUpgradeReason(null);

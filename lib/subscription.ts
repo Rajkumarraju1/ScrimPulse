@@ -66,13 +66,28 @@ export function isTimestampFromToday(
   );
 }
 
-export function formatRemainingTime(seconds: number): string {
+export function formatRemainingTime(
+  seconds: number,
+  includeSeconds = false
+): string {
   const clamped = Math.max(0, Math.floor(seconds));
+  const hours = Math.floor(clamped / 3600);
+  const minutes = Math.floor((clamped % 3600) / 60);
+  const secs = clamped % 60;
+
+  if (includeSeconds) {
+    if (hours > 0) {
+      return `${hours}h ${minutes}m ${secs}s`;
+    }
+    if (minutes > 0) {
+      return `${minutes}m ${secs}s`;
+    }
+    return `${secs}s`;
+  }
+
   if (clamped > 0 && clamped < 60) {
     return `${clamped}s`;
   }
-  const hours = Math.floor(clamped / 3600);
-  const minutes = Math.floor((clamped % 3600) / 60);
   if (hours > 0) {
     return `${hours}h ${minutes}m`;
   }
@@ -129,109 +144,177 @@ export function computeSubscriptionState(
   };
 }
 
-export async function fetchOrInitOrganizerSubscription(
+async function getRawOrganizerSubscription(
   userId: string
 ): Promise<OrganizerSubscriptionRow | null> {
-  const today = getTodayIstDateString();
-
-  const { data: existing, error: fetchError } = await supabase
+  const { data, error } = await supabase
     .from("organizer_subscriptions")
     .select("*")
     .eq("user_id", userId)
     .maybeSingle();
 
-  if (fetchError) {
+  if (error || !data) {
     return null;
   }
-
-  if (!existing) {
-    const { data: inserted, error: insertError } = await supabase
-      .from("organizer_subscriptions")
-      .insert({
-        user_id: userId,
-        plan: "free",
-        expires_at: null,
-        daily_free_date: today,
-        daily_free_seconds_used: 0,
-        daily_free_started_at: null,
-      })
-      .select("*")
-      .single();
-
-    if (insertError) return null;
-    return inserted as OrganizerSubscriptionRow;
-  }
-
-  const typed = existing as OrganizerSubscriptionRow;
-  const startedFromPreviousDay =
-    Boolean(typed.daily_free_started_at) &&
-    !isTimestampFromToday(typed.daily_free_started_at);
-
-  if (startedFromPreviousDay || typed.daily_free_date < today) {
-    const { data: resetRow, error: resetError } = await supabase
-      .from("organizer_subscriptions")
-      .update({
-        daily_free_date: today,
-        daily_free_seconds_used: 0,
-        daily_free_started_at: null,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("user_id", userId)
-      .select("*")
-      .single();
-
-    if (!resetError && resetRow) {
-      return resetRow as OrganizerSubscriptionRow;
-    }
-
-    return {
-      ...typed,
-      daily_free_date: today,
-      daily_free_seconds_used: 0,
-      daily_free_started_at: null,
-    };
-  }
-
-  return typed;
+  return data as OrganizerSubscriptionRow;
 }
 
 /**
- * Starts the organizer's 3-hour daily free hosting window if it has not been started today.
+ * Starts the organizer's 3-hour daily free hosting window if not already started today (IST).
+ * Uses `upsert` on `user_id` so it works cleanly even if no row existed yet.
  */
 export async function startDailyFreeWindow(
-  userId: string
+  userId: string,
+  startedAtIso?: string
 ): Promise<OrganizerSubscriptionRow | null> {
-  const current = await fetchOrInitOrganizerSubscription(userId);
-  if (!current) return null;
-
-  if (isTimestampFromToday(current.daily_free_started_at)) {
-    return current;
+  const existing = await getRawOrganizerSubscription(userId);
+  if (existing && isTimestampFromToday(existing.daily_free_started_at)) {
+    return existing;
   }
 
-  const nowIso = new Date().toISOString();
   const today = getTodayIstDateString();
+  const nowIso = new Date().toISOString();
+  const targetStartIso =
+    startedAtIso && isTimestampFromToday(startedAtIso)
+      ? startedAtIso
+      : nowIso;
 
-  const { data: updated, error } = await supabase
+  const isExistingToday = existing?.daily_free_date === today;
+
+  const { data: upserted, error } = await supabase
     .from("organizer_subscriptions")
-    .update({
-      daily_free_date: today,
-      daily_free_started_at: nowIso,
-      updated_at: nowIso,
-    })
-    .eq("user_id", userId)
+    .upsert(
+      {
+        user_id: userId,
+        plan: existing?.plan ?? "free",
+        expires_at: existing?.expires_at ?? null,
+        daily_free_date: today,
+        daily_free_seconds_used: isExistingToday
+          ? existing?.daily_free_seconds_used ?? 0
+          : 0,
+        daily_free_started_at: targetStartIso,
+        updated_at: nowIso,
+      },
+      { onConflict: "user_id" }
+    )
     .select("*")
     .single();
 
-  if (error || !updated) {
-    return {
-      ...current,
-      daily_free_date: today,
-      daily_free_started_at: nowIso,
-      updated_at: nowIso,
-    };
+  if (!error && upserted) {
+    return upserted as OrganizerSubscriptionRow;
   }
 
-  return updated as OrganizerSubscriptionRow;
+  return {
+    user_id: userId,
+    plan: existing?.plan ?? "free",
+    expires_at: existing?.expires_at ?? null,
+    daily_free_date: today,
+    daily_free_seconds_used: isExistingToday
+      ? existing?.daily_free_seconds_used ?? 0
+      : 0,
+    daily_free_started_at: targetStartIso,
+    updated_at: nowIso,
+  };
+}
+
+async function findEarliestTournamentTodayIso(
+  userId: string
+): Promise<string | null> {
+  const { data, error } = await supabase
+    .from("tournaments")
+    .select("created_at")
+    .eq("organizer_id", userId)
+    .order("created_at", { ascending: false })
+    .limit(20);
+
+  if (error || !data) return null;
+
+  let earliestIso: string | null = null;
+  for (const row of data) {
+    const createdAt = row.created_at as string | null;
+    if (!createdAt || !isTimestampFromToday(createdAt)) continue;
+    if (
+      !earliestIso ||
+      new Date(createdAt).getTime() < new Date(earliestIso).getTime()
+    ) {
+      earliestIso = createdAt;
+    }
+  }
+  return earliestIso;
+}
+
+export async function fetchOrInitOrganizerSubscription(
+  userId: string
+): Promise<OrganizerSubscriptionRow | null> {
+  const today = getTodayIstDateString();
+  const existing = await getRawOrganizerSubscription(userId);
+
+  let resolved: OrganizerSubscriptionRow | null = existing;
+
+  if (!existing) {
+    const nowIso = new Date().toISOString();
+    const { data: inserted, error: insertError } = await supabase
+      .from("organizer_subscriptions")
+      .upsert(
+        {
+          user_id: userId,
+          plan: "free",
+          expires_at: null,
+          daily_free_date: today,
+          daily_free_seconds_used: 0,
+          daily_free_started_at: null,
+          updated_at: nowIso,
+        },
+        { onConflict: "user_id" }
+      )
+      .select("*")
+      .single();
+
+    if (!insertError && inserted) {
+      resolved = inserted as OrganizerSubscriptionRow;
+    }
+  } else {
+    const startedFromPreviousDay =
+      Boolean(existing.daily_free_started_at) &&
+      !isTimestampFromToday(existing.daily_free_started_at);
+
+    if (startedFromPreviousDay || existing.daily_free_date < today) {
+      const { data: resetRow, error: resetError } = await supabase
+        .from("organizer_subscriptions")
+        .update({
+          daily_free_date: today,
+          daily_free_seconds_used: 0,
+          daily_free_started_at: null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("user_id", userId)
+        .select("*")
+        .single();
+
+      resolved =
+        !resetError && resetRow
+          ? (resetRow as OrganizerSubscriptionRow)
+          : {
+              ...existing,
+              daily_free_date: today,
+              daily_free_seconds_used: 0,
+              daily_free_started_at: null,
+            };
+    }
+  }
+
+  // Auto-heal: if organizer is on free plan, daily_free_started_at is unset today,
+  // and they already created a tournament today, anchor the 3h window to it.
+  const state = computeSubscriptionState(resolved);
+  if (state.effectivePlan === "free" && !state.dailyFreeStartedAt) {
+    const earliestTodayIso = await findEarliestTournamentTodayIso(userId);
+    if (earliestTodayIso) {
+      const healed = await startDailyFreeWindow(userId, earliestTodayIso);
+      if (healed) return healed;
+    }
+  }
+
+  return resolved;
 }
 
 const DEFAULT_SUBSCRIPTION_STATE: ComputedSubscriptionState = {
@@ -266,15 +349,18 @@ export function useOrganizerSubscription(userId: string | null | undefined) {
     setLoading(false);
   }, [userId]);
 
-  const startWindow = useCallback(async () => {
-    if (!userId) return null;
-    const updated = await startDailyFreeWindow(userId);
-    if (updated) {
-      rowRef.current = updated;
-      setComputed(computeSubscriptionState(updated));
-    }
-    return updated;
-  }, [userId]);
+  const startWindow = useCallback(
+    async (startedAtIso?: string) => {
+      if (!userId) return null;
+      const updated = await startDailyFreeWindow(userId, startedAtIso);
+      if (updated) {
+        rowRef.current = updated;
+        setComputed(computeSubscriptionState(updated));
+      }
+      return updated;
+    },
+    [userId]
+  );
 
   useEffect(() => {
     if (!userId) return;
