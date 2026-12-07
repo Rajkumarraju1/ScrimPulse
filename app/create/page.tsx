@@ -658,7 +658,11 @@ export default function CreateTournamentPage() {
 
                         <div className="flex items-center gap-2 sm:shrink-0">
                           <Link
-                            href={`/dashboard/${t.id}`}
+                            href={
+                              isCompleted
+                                ? `/dashboard/${t.id}?tab=results`
+                                : `/dashboard/${t.id}`
+                            }
                             className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition-all sm:flex-initial ${
                               isCompleted
                                 ? "border border-cyan-500/40 bg-cyan-500/15 text-cyan-300 hover:bg-cyan-500/25"

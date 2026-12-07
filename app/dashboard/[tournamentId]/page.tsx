@@ -9,7 +9,7 @@ import {
   useState,
 } from "react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { toPng } from "html-to-image";
 import {
   AlertCircle,
@@ -128,7 +128,9 @@ function DashboardLoadingFallback() {
 function TournamentDashboardContent() {
   const params = useParams<{ tournamentId: string }>();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const tournamentId = params?.tournamentId;
+  const requestedTab = searchParams.get("tab");
 
   const [tournament, setTournament] = useState<Tournament | null>(null);
   const [teams, setTeams] = useState<Team[]>([]);
@@ -190,6 +192,13 @@ function TournamentDashboardContent() {
         const result = await queryOrganizerDashboard(tournamentId);
         if (!active) return;
         applyDashboardResult(result);
+        if (
+          result.tournament &&
+          (requestedTab === "results" ||
+            result.tournament.status === "completed")
+        ) {
+          setActiveTab("results");
+        }
       } catch (err) {
         if (!active) return;
         setError(
@@ -216,7 +225,7 @@ function TournamentDashboardContent() {
       active = false;
       subscription.unsubscribe();
     };
-  }, [applyDashboardResult, router, tournamentId]);
+  }, [applyDashboardResult, requestedTab, router, tournamentId]);
 
   async function handleRefresh() {
     if (!tournamentId) return;
@@ -550,9 +559,12 @@ function TournamentDashboardContent() {
     }
   }
 
-  async function handleCopyRegistrationLink() {
+  async function handleCopyPublicTournamentLink() {
     if (!tournament) return;
-    const url = `${window.location.origin}/t/${tournament.id}`;
+    const url =
+      tournament.status === "completed"
+        ? `https://scrims.site/t/${tournament.id}`
+        : `${window.location.origin}/t/${tournament.id}`;
     try {
       await navigator.clipboard.writeText(url);
       setCopiedRegLink(true);
@@ -671,18 +683,26 @@ function TournamentDashboardContent() {
           <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap lg:justify-end">
             <button
               type="button"
-              onClick={handleCopyRegistrationLink}
+              onClick={handleCopyPublicTournamentLink}
               className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-bold text-zinc-950 shadow-[0_0_24px_rgba(16,185,129,0.3)] transition-all hover:bg-emerald-400 active:scale-[0.98]"
             >
               {copiedRegLink ? (
                 <>
                   <Check className="h-4 w-4 stroke-[2.5]" />
-                  <span>Registration Link Copied!</span>
+                  <span>
+                    {tournament.status === "completed"
+                      ? "Results Link Copied!"
+                      : "Registration Link Copied!"}
+                  </span>
                 </>
               ) : (
                 <>
                   <Link2 className="h-4 w-4" />
-                  <span>Copy Registration Link</span>
+                  <span>
+                    {tournament.status === "completed"
+                      ? "Copy Results Link"
+                      : "Copy Registration Link"}
+                  </span>
                 </>
               )}
             </button>
@@ -714,7 +734,11 @@ function TournamentDashboardContent() {
               className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900 px-3.5 py-2.5 text-xs font-semibold text-zinc-300 transition-colors hover:border-zinc-700 hover:text-white"
             >
               <ExternalLink className="h-3.5 w-3.5" />
-              <span>Public Form</span>
+              <span>
+                {tournament.status === "completed"
+                  ? "Public Results"
+                  : "Public Form"}
+              </span>
             </Link>
 
             <button
@@ -1009,43 +1033,54 @@ function TournamentDashboardContent() {
                       </div>
                     )}
 
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        disabled={isUpdating || team.status === "approved"}
-                        onClick={() =>
-                          handleUpdateTeamStatus(team.id, "approved")
-                        }
-                        className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-2.5 text-xs font-bold text-zinc-950 transition-all hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-45"
-                      >
-                        {isUpdating ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                        )}
-                        <span>
-                          {team.status === "approved" ? "Approved" : "Approve"}
-                        </span>
-                      </button>
+                    {tournament.status === "completed" ? (
+                      <div className="flex items-center justify-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-950/60 px-3 py-2.5 text-xs font-medium text-zinc-400">
+                        <Lock className="h-3.5 w-3.5 text-zinc-500" />
+                        <span>Roster Locked • Reopen registration to edit</span>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          disabled={isUpdating || team.status === "approved"}
+                          onClick={() =>
+                            handleUpdateTeamStatus(team.id, "approved")
+                          }
+                          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-2.5 text-xs font-bold text-zinc-950 transition-all hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-45"
+                        >
+                          {isUpdating ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                          )}
+                          <span>
+                            {team.status === "approved"
+                              ? "Approved"
+                              : "Approve"}
+                          </span>
+                        </button>
 
-                      <button
-                        type="button"
-                        disabled={isUpdating || team.status === "rejected"}
-                        onClick={() =>
-                          handleUpdateTeamStatus(team.id, "rejected")
-                        }
-                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2.5 text-xs font-bold text-rose-300 transition-all hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-45"
-                      >
-                        {isUpdating ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <XCircle className="h-3.5 w-3.5" />
-                        )}
-                        <span>
-                          {team.status === "rejected" ? "Rejected" : "Reject"}
-                        </span>
-                      </button>
-                    </div>
+                        <button
+                          type="button"
+                          disabled={isUpdating || team.status === "rejected"}
+                          onClick={() =>
+                            handleUpdateTeamStatus(team.id, "rejected")
+                          }
+                          className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2.5 text-xs font-bold text-rose-300 transition-all hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-45"
+                        >
+                          {isUpdating ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <XCircle className="h-3.5 w-3.5" />
+                          )}
+                          <span>
+                            {team.status === "rejected"
+                              ? "Rejected"
+                              : "Reject"}
+                          </span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </article>
               );
