@@ -25,6 +25,7 @@ export interface Tournament {
   qr_code_url: string | null;
   custom_logo_url?: string | null;
   total_matches?: number;
+  match_labels?: Record<string, string>;
   created_at: string;
 }
 

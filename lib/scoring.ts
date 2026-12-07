@@ -187,3 +187,68 @@ export function computeOverallStandings<T extends ScorableTeam>(
 
   return rows;
 }
+
+const BGMI_MAP_PRESETS = ["Erangel", "Miramar", "Rondo", "Sanhok", "Vikendi"];
+const FREE_FIRE_MAP_PRESETS = [
+  "Bermuda",
+  "Purgatory",
+  "Kalahari",
+  "Alpine",
+  "Nexterra",
+];
+
+export function getMapPresetsForGame(game: string): string[] {
+  const normalized = game.trim().toLowerCase();
+  if (normalized.includes("bgmi")) return BGMI_MAP_PRESETS;
+  if (normalized.includes("free fire")) return FREE_FIRE_MAP_PRESETS;
+  return [];
+}
+
+export function getMatchLabel(
+  matchLabels: Record<string, string> | null | undefined,
+  matchNumber: number
+): string {
+  return matchLabels?.[String(matchNumber)]?.trim() ?? "";
+}
+
+export function formatMatchPillLabel(
+  matchNumber: number,
+  matchLabels: Record<string, string> | null | undefined
+): string {
+  const label = getMatchLabel(matchLabels, matchNumber);
+  return label ? `Match ${matchNumber} • ${label}` : `Match ${matchNumber}`;
+}
+
+export function formatOverallMapLineup(
+  totalMatches: number,
+  matchLabels: Record<string, string> | null | undefined
+): string {
+  const labels: string[] = [];
+  for (let m = 1; m <= totalMatches; m += 1) {
+    const label = getMatchLabel(matchLabels, m);
+    if (label) labels.push(label);
+  }
+  return labels.join(" • ");
+}
+
+export function mergeAndCleanMatchLabels(
+  persisted: Record<string, string> | null | undefined,
+  drafts: Record<number, string>
+): Record<string, string> {
+  const merged: Record<string, string> = {};
+  if (persisted) {
+    for (const [key, value] of Object.entries(persisted)) {
+      const trimmed = value?.trim();
+      if (trimmed) merged[key] = trimmed;
+    }
+  }
+  for (const [matchKey, value] of Object.entries(drafts)) {
+    const trimmed = value?.trim();
+    if (trimmed) {
+      merged[matchKey] = trimmed;
+    } else {
+      delete merged[matchKey];
+    }
+  }
+  return merged;
+}

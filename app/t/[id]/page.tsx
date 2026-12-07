@@ -30,6 +30,9 @@ import { Navbar } from "@/components/Navbar";
 import {
   computeOverallStandings,
   computeSingleMatchStandings,
+  formatMatchPillLabel,
+  formatOverallMapLineup,
+  getMatchLabel,
 } from "@/lib/scoring";
 import {
   type MatchScore,
@@ -617,13 +620,34 @@ function PublicRegistrationContent() {
       ? `\n\n${topLines}`
       : "\n\nLive standings updated on scrims.site!";
     const label = isOverall
-      ? "Overall Standings"
-      : hasMultiMatch
-        ? `Match ${publicMatchView} Points Table`
-        : "Points Table";
+      ? (() => {
+          const lineup = formatOverallMapLineup(
+            totalMatches,
+            tournament.match_labels
+          );
+          return lineup ? `Overall Standings (${lineup})` : "Overall Standings";
+        })()
+      : (() => {
+          const matchNum =
+            typeof publicMatchView === "number" ? publicMatchView : 1;
+          const mapLabel = getMatchLabel(tournament.match_labels, matchNum);
+          if (mapLabel) {
+            return `Match ${matchNum} (${mapLabel}) Points Table`;
+          }
+          return hasMultiMatch
+            ? `Match ${matchNum} Points Table`
+            : "Points Table";
+        })();
     const shareText = `🏆 *SCRIMS - ${tournament.title} ${label}* (${tournament.game} • ${tournament.mode})${summaryBlock}\n\nView full standings:\nhttps://scrims.site/t/${tournament.id}`;
     return `https://wa.me/?text=${encodeURIComponent(shareText)}`;
-  }, [hasMultiMatch, overallStandings, publicMatchView, standings, tournament]);
+  }, [
+    hasMultiMatch,
+    overallStandings,
+    publicMatchView,
+    standings,
+    totalMatches,
+    tournament,
+  ]);
 
   if (loading) {
     return <RegistrationLoadingFallback />;
@@ -1355,8 +1379,23 @@ function PublicRegistrationContent() {
                 Points Table &amp; Standings
               </h2>
               <p className="mt-1 text-xs text-zinc-400 sm:text-sm">
-                Official match rankings calculated from placement and{" "}
-                {tournament.kill_point} pt/kill scoring.
+                {(() => {
+                  const singleLabel = getMatchLabel(
+                    tournament.match_labels,
+                    activeMatchNumber
+                  );
+                  const lineup = formatOverallMapLineup(
+                    totalMatches,
+                    tournament.match_labels
+                  );
+                  if (hasMultiMatch && publicMatchView === "overall" && lineup) {
+                    return `Overall Standings (${lineup}) • ${tournament.kill_point} pt/kill scoring.`;
+                  }
+                  if (singleLabel) {
+                    return `Match ${activeMatchNumber} (${singleLabel}) • ${tournament.kill_point} pt/kill scoring.`;
+                  }
+                  return `Official match rankings calculated from placement and ${tournament.kill_point} pt/kill scoring.`;
+                })()}
               </p>
             </div>
 
@@ -1398,7 +1437,7 @@ function PublicRegistrationContent() {
                         : "border-zinc-800 bg-zinc-900/60 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
                     }`}
                   >
-                    Match {matchNum}
+                    {formatMatchPillLabel(matchNum, tournament.match_labels)}
                   </button>
                 )
               )}

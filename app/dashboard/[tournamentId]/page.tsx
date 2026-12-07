@@ -27,6 +27,7 @@ import {
   Link2,
   Loader2,
   Lock,
+  MapPin,
   MessageCircle,
   Plus,
   RefreshCw,
@@ -51,6 +52,11 @@ import { useOrganizerSubscription } from "@/lib/subscription";
 import {
   computeOverallStandings,
   computeSingleMatchStandings,
+  formatMatchPillLabel,
+  formatOverallMapLineup,
+  getMapPresetsForGame,
+  getMatchLabel,
+  mergeAndCleanMatchLabels,
   parseKillsValue,
   parsePlacementValue,
   resolveMatchScoreForTeam,
@@ -176,6 +182,9 @@ function TournamentDashboardContent() {
   // Match results & points table export state
   const [scoreOverridesByMatch, setScoreOverridesByMatch] = useState<
     Record<number, Record<string, ScoreOverrideInput>>
+  >({});
+  const [matchLabelOverrides, setMatchLabelOverrides] = useState<
+    Record<number, string>
   >({});
   const [savingResults, setSavingResults] = useState(false);
   const [addingMatch, setAddingMatch] = useState(false);
@@ -417,6 +426,83 @@ function TournamentDashboardContent() {
     );
   }, [approvedTeams, matchScores]);
 
+  const effectiveMatchLabels = useMemo(
+    () =>
+      mergeAndCleanMatchLabels(tournament?.match_labels, matchLabelOverrides),
+    [matchLabelOverrides, tournament?.match_labels]
+  );
+
+  const mapPresets = useMemo(
+    () => (tournament ? getMapPresetsForGame(tournament.game) : []),
+    [tournament]
+  );
+
+  function getMatchMapInput(matchNumber: number): string {
+    if (Object.prototype.hasOwnProperty.call(matchLabelOverrides, matchNumber)) {
+      return matchLabelOverrides[matchNumber] ?? "";
+    }
+    return getMatchLabel(tournament?.match_labels, matchNumber);
+  }
+
+  function handleMatchMapInputChange(matchNumber: number, value: string) {
+    setResultsError(null);
+    setMatchLabelOverrides((prev) => ({
+      ...prev,
+      [matchNumber]: value.slice(0, 32),
+    }));
+  }
+
+  async function persistMatchLabels(
+    draftsOverride?: Record<number, string>
+  ): Promise<boolean> {
+    if (!tournament) return true;
+    const activeDrafts = draftsOverride ?? matchLabelOverrides;
+    if (Object.keys(activeDrafts).length === 0) return true;
+
+    const cleaned = mergeAndCleanMatchLabels(
+      tournament.match_labels,
+      activeDrafts
+    );
+    const currentPersisted = mergeAndCleanMatchLabels(
+      tournament.match_labels,
+      {}
+    );
+
+    const hasChanged =
+      JSON.stringify(cleaned) !== JSON.stringify(currentPersisted);
+    if (!hasChanged) {
+      setMatchLabelOverrides({});
+      return true;
+    }
+
+    const { error: labelError } = await supabase
+      .from("tournaments")
+      .update({ match_labels: cleaned })
+      .eq("id", tournament.id);
+
+    if (labelError) {
+      setResultsError(labelError.message);
+      return false;
+    }
+
+    setTournament((prev) =>
+      prev ? { ...prev, match_labels: cleaned } : prev
+    );
+    setMatchLabelOverrides({});
+    return true;
+  }
+
+  async function handleSelectMapPreset(matchNumber: number, preset: string) {
+    const currentValue = getMatchMapInput(matchNumber).trim();
+    const nextValue = currentValue === preset ? "" : preset;
+    const nextDrafts = {
+      ...matchLabelOverrides,
+      [matchNumber]: nextValue,
+    };
+    setMatchLabelOverrides(nextDrafts);
+    await persistMatchLabels(nextDrafts);
+  }
+
   const payoutWinners = useMemo(() => {
     if (totalMatches > 1 || selectedMatchView === "overall") {
       return overallStandings.slice(0, 3).map((row) => ({
@@ -584,16 +670,56 @@ function TournamentDashboardContent() {
       const hasScores = updates.some(
         (u) => u.placement !== null || u.kills > 0
       );
+      const tournamentPatch: {
+        status?: "completed";
+        match_labels?: Record<string, string>;
+      } = {};
+
       if (hasScores && tournament.status !== "completed") {
-        const { error: statusError } = await supabase
+        tournamentPatch.status = "completed";
+      }
+
+      const cleanedLabels = mergeAndCleanMatchLabels(
+        tournament.match_labels,
+        matchLabelOverrides
+      );
+      const currentPersistedLabels = mergeAndCleanMatchLabels(
+        tournament.match_labels,
+        {}
+      );
+      const labelsChanged =
+        JSON.stringify(cleanedLabels) !==
+        JSON.stringify(currentPersistedLabels);
+      if (labelsChanged) {
+        tournamentPatch.match_labels = cleanedLabels;
+      }
+
+      if (Object.keys(tournamentPatch).length > 0) {
+        const { error: patchError } = await supabase
           .from("tournaments")
-          .update({ status: "completed" })
+          .update(tournamentPatch)
           .eq("id", tournament.id);
 
-        if (!statusError) {
-          setTournament((prev) =>
-            prev ? { ...prev, status: "completed" } : prev
-          );
+        if (patchError) {
+          setResultsError(patchError.message);
+          return;
+        }
+
+        setTournament((prev) =>
+          prev
+            ? {
+                ...prev,
+                ...(tournamentPatch.status
+                  ? { status: tournamentPatch.status }
+                  : {}),
+                ...(tournamentPatch.match_labels
+                  ? { match_labels: tournamentPatch.match_labels }
+                  : {}),
+              }
+            : prev
+        );
+        if (labelsChanged) {
+          setMatchLabelOverrides({});
         }
       }
 
@@ -1409,7 +1535,7 @@ function TournamentDashboardContent() {
                           : "border-zinc-800 bg-zinc-900/60 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
                       }`}
                     >
-                      Match {matchNum}
+                      {formatMatchPillLabel(matchNum, effectiveMatchLabels)}
                     </button>
                   );
                 }
@@ -1523,35 +1649,96 @@ function TournamentDashboardContent() {
             </section>
           ) : (
             <section className="rounded-2xl border border-zinc-800 bg-zinc-950/90 p-5 sm:p-6">
-              <div className="flex flex-col gap-3 border-b border-zinc-800/80 pb-4 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <h2 className="text-lg font-bold text-white">
-                    Match {activeMatchNumber} Score Input &amp; Live Standings
-                  </h2>
-                  <p className="text-xs text-zinc-400">
-                    Enter Rank (1–25) and Kills for Match {activeMatchNumber}.
-                    Standings auto-sort live.
-                  </p>
+              <div className="flex flex-col gap-3 border-b border-zinc-800/80 pb-4">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <h2 className="text-lg font-bold text-white">
+                      {formatMatchPillLabel(
+                        activeMatchNumber,
+                        effectiveMatchLabels
+                      )}{" "}
+                      Score Input &amp; Live Standings
+                    </h2>
+                    <p className="text-xs text-zinc-400">
+                      Enter Rank (1–25) and Kills for Match {activeMatchNumber}.
+                      Standings auto-sort live.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleSaveMatchResults}
+                    disabled={savingResults || approvedTeams.length === 0}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-bold text-zinc-950 shadow-[0_0_24px_rgba(16,185,129,0.3)] transition-all hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    {savingResults ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <span>Saving Match {activeMatchNumber}…</span>
+                      </>
+                    ) : (
+                      <>
+                        <Save className="h-4 w-4" />
+                        <span>Save Match Results</span>
+                      </>
+                    )}
+                  </button>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={handleSaveMatchResults}
-                  disabled={savingResults || approvedTeams.length === 0}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-bold text-zinc-950 shadow-[0_0_24px_rgba(16,185,129,0.3)] transition-all hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-45"
-                >
-                  {savingResults ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      <span>Saving Match {activeMatchNumber}…</span>
-                    </>
-                  ) : (
-                    <>
-                      <Save className="h-4 w-4" />
-                      <span>Save Match Results</span>
-                    </>
+                {/* Optional Map Label & Quick-Fill Chips */}
+                <div className="flex flex-col gap-2 rounded-xl border border-zinc-800/80 bg-zinc-900/50 p-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex flex-1 items-center gap-2">
+                    <MapPin className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
+                    <span className="shrink-0 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                      Map Name
+                    </span>
+                    <input
+                      type="text"
+                      maxLength={32}
+                      value={getMatchMapInput(activeMatchNumber)}
+                      onChange={(e) =>
+                        handleMatchMapInputChange(
+                          activeMatchNumber,
+                          e.target.value
+                        )
+                      }
+                      onBlur={() => {
+                        void persistMatchLabels();
+                      }}
+                      placeholder="Optional (e.g. Erangel)"
+                      aria-label={`Map name for Match ${activeMatchNumber}`}
+                      className="w-full max-w-[200px] rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs font-medium text-white placeholder-zinc-500 focus:border-cyan-500 focus:outline-none"
+                    />
+                  </div>
+
+                  {mapPresets.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {mapPresets.map((preset) => {
+                        const isSelected =
+                          getMatchMapInput(activeMatchNumber).trim() === preset;
+                        return (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => {
+                              void handleSelectMapPreset(
+                                activeMatchNumber,
+                                preset
+                              );
+                            }}
+                            className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                              isSelected
+                                ? "border-cyan-400/60 bg-cyan-400/15 text-cyan-300"
+                                : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+                            }`}
+                          >
+                            {preset}
+                          </button>
+                        );
+                      })}
+                    </div>
                   )}
-                </button>
+                </div>
               </div>
 
               {resultsError && (
@@ -1842,13 +2029,30 @@ function TournamentDashboardContent() {
                       </h3>
                       <p className="mt-1 text-sm font-semibold tracking-wide text-cyan-300">
                         {tournament.game} • {tournament.mode} •{" "}
-                        {selectedMatchView === "overall"
-                          ? `Overall Standings (${totalMatches} ${
-                              totalMatches === 1 ? "Match" : "Matches"
-                            })`
-                          : totalMatches > 1
+                        {(() => {
+                          if (selectedMatchView === "overall") {
+                            const lineup = formatOverallMapLineup(
+                              totalMatches,
+                              effectiveMatchLabels
+                            );
+                            return lineup
+                              ? `Overall Standings (${lineup})`
+                              : `Overall Standings (${totalMatches} ${
+                                  totalMatches === 1 ? "Match" : "Matches"
+                                })`;
+                          }
+
+                          const mapLabel = getMatchLabel(
+                            effectiveMatchLabels,
+                            selectedMatchView
+                          );
+                          if (mapLabel) {
+                            return `Match ${selectedMatchView} (${mapLabel}) Points Table`;
+                          }
+                          return totalMatches > 1
                             ? `Match ${selectedMatchView} Points Table`
-                            : "Official Points Table"}
+                            : "Official Points Table";
+                        })()}
                       </p>
                     </div>
 
